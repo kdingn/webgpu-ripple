@@ -132,6 +132,11 @@ export function fft2d(
   height: number,
   inverse = false,
 ): void {
+  if (!isPowerOfTwo(width) || !isPowerOfTwo(height)) {
+    throw new Error(
+      `fft2d: width and height must be powers of two, got ${width} x ${height}`,
+    );
+  }
   if (re.length !== width * height || im.length !== width * height) {
     throw new Error(
       `fft2d: arrays must have width * height = ${width * height} elements`,

@@ -104,4 +104,24 @@ describe("fft2d", () => {
     expectClose(re, originalRe);
     expectClose(im, originalIm);
   });
+
+  it("rejects arrays whose length is not width * height", () => {
+    expect(() => fft2d(new Float64Array(8), new Float64Array(8), 4, 4)).toThrow();
+  });
+
+  it.each([
+    [3, 4],
+    [4, 3],
+  ])("rejects a %i x %i grid without modifying the input", (width, height) => {
+    const random = seededRandom(4);
+    const re = randomArray(width * height, random);
+    const im = randomArray(width * height, random);
+    const originalRe = re.slice();
+    const originalIm = im.slice();
+
+    expect(() => fft2d(re, im, width, height)).toThrow("fft2d");
+
+    expect(re).toEqual(originalRe);
+    expect(im).toEqual(originalIm);
+  });
 });
