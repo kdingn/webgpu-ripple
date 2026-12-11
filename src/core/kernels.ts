@@ -83,19 +83,14 @@ export function realSpaceWeights(
     );
   }
 
-  const kx = Float64Array.from({ length: fftWidth }, (_, kxIndex) =>
-    wavenumberAt(kxIndex, fftWidth, dx),
-  );
-  const ky = Float64Array.from({ length: fftHeight }, (_, kyIndex) =>
-    wavenumberAt(kyIndex, fftHeight, dx),
-  );
-
   const c = new Float64Array(fftWidth * fftHeight);
   const s = new Float64Array(fftWidth * fftHeight);
   const t = new Float64Array(fftWidth * fftHeight);
   for (let kyIndex = 0; kyIndex < fftHeight; kyIndex++) {
+    const ky = wavenumberAt(kyIndex, fftHeight, dx);
     for (let kxIndex = 0; kxIndex < fftWidth; kxIndex++) {
-      const k = Math.hypot(kx[kxIndex], ky[kyIndex]);
+      const kx = wavenumberAt(kxIndex, fftWidth, dx);
+      const k = Math.hypot(kx, ky);
       const weights = spectralWeights(k, physics, dt);
       const i = kyIndex * fftWidth + kxIndex;
       c[i] = weights.c;
