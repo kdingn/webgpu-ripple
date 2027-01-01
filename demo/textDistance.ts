@@ -1,3 +1,4 @@
+import { GRID_SIZE } from "./grid.ts";
 import { arrangeText, fillLetter, type TextLayout } from "./textLayout.ts";
 
 /** 1 セルを縦横に分ける画素数。偶数 */
@@ -10,22 +11,27 @@ const FAR = 1e3;
 /** 格子の中央に置いた文字の縁までの距離（セル数、内側で負）を、各セルについて求める */
 export function textDistance(
   text: string,
-  textLayout: TextLayout,
-  gridWidth: number,
-  gridHeight: number,
-): Float64Array {
-  const { letters, width, height } = arrangeText(text, textLayout);
-  const marginAround = (gridLength: number, textLength: number) =>
-    Math.max(0, Math.floor((gridLength - textLength) / 2 - MARGIN_CELLS));
-  const left = marginAround(gridWidth, width);
-  const top = marginAround(gridHeight, height);
-  const columns = gridWidth - 2 * left;
-  const rows = gridHeight - 2 * top;
+  layout: TextLayout,
+): Float64Array<ArrayBuffer> {
+  const { letters, width, height } = arrangeText(text, layout);
+  const centerX = GRID_SIZE / 2;
+  const centerY = GRID_SIZE / 2 + layout.centerY;
+  const reachX = width / 2 + MARGIN_CELLS;
+  const reachY = height / 2 + MARGIN_CELLS;
+  const left = Math.max(0, Math.floor(centerX - reachX));
+  const top = Math.max(0, Math.floor(centerY - reachY));
+  const columns = Math.min(GRID_SIZE, Math.ceil(centerX + reachX)) - left;
+  const rows = Math.min(GRID_SIZE, Math.ceil(centerY + reachY)) - top;
   const pixelWidth = columns * PIXELS_PER_CELL;
   const pixelHeight = rows * PIXELS_PER_CELL;
 
   const context = new OffscreenCanvas(pixelWidth, pixelHeight).getContext("2d");
   if (!context) throw new Error("textDistance: 2D canvas is not available");
+  // fillLetter は描画先の中央を原点とするので、格子の中央に合わせる
+  context.translate(
+    (GRID_SIZE / 2 - left - columns / 2) * PIXELS_PER_CELL,
+    (GRID_SIZE / 2 - top - rows / 2) * PIXELS_PER_CELL,
+  );
   for (const letter of letters) fillLetter(context, letter, PIXELS_PER_CELL);
   const { data } = context.getImageData(0, 0, pixelWidth, pixelHeight);
   const isInside = (pixel: number) => data[4 * pixel + 3] >= 128;
@@ -35,7 +41,7 @@ export function textDistance(
   const signedDistance = (pixel: number) =>
     isInside(pixel) ? 0.5 - toOutside[pixel] : toInside[pixel] - 0.5;
 
-  const distance = new Float64Array(gridWidth * gridHeight).fill(FAR);
+  const distance = new Float64Array(GRID_SIZE * GRID_SIZE).fill(FAR);
   for (let row = 0; row < rows; row++) {
     for (let column = 0; column < columns; column++) {
       // セルの中心は 4 つの画素の角にあたるので、その平均をとる
@@ -47,7 +53,7 @@ export function textDistance(
         signedDistance(corner - 1) +
         signedDistance(corner - pixelWidth) +
         signedDistance(corner - pixelWidth - 1);
-      distance[(top + row) * gridWidth + left + column] =
+      distance[(top + row) * GRID_SIZE + left + column] =
         sum / 4 / PIXELS_PER_CELL;
     }
   }

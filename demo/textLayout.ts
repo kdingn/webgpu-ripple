@@ -2,6 +2,8 @@
 export interface TextLayout {
   maxWidth: number;
   maxFontSize: number;
+  /** 格子の中央から文字の中央まで。上が負 */
+  centerY: number;
   /** 空白で改行する */
   breaksAtSpaces: boolean;
 }
@@ -28,7 +30,7 @@ const segmenter = new Intl.Segmenter();
 /** 文字を中央に並べる。width と height は全体の大きさ [セル] */
 export function arrangeText(
   text: string,
-  { maxWidth, maxFontSize, breaksAtSpaces }: TextLayout,
+  { maxWidth, maxFontSize, centerY, breaksAtSpaces }: TextLayout,
 ): { letters: Letter[]; width: number; height: number } {
   const context = new OffscreenCanvas(1, 1).getContext("2d");
   if (!context) throw new Error("arrangeText: 2D canvas is not available");
@@ -58,11 +60,11 @@ export function arrangeText(
   const widest = Math.max(...lines.map(({ width }) => width));
   const fontSize = Math.min(maxFontSize, maxWidth / widest);
   const letters = lines.flatMap(({ characters, starts, inkLeft, width }, i) => {
-    const centerY = (i - (lines.length - 1) / 2) * LINE_HEIGHT;
+    const lineY = (i - (lines.length - 1) / 2) * LINE_HEIGHT;
     return characters.map((character, j) => ({
       character,
       x: (starts[j] - inkLeft - width / 2) * fontSize,
-      y: (centerY + BASELINE_OFFSET) * fontSize,
+      y: centerY + (lineY + BASELINE_OFFSET) * fontSize,
       fontSize,
     }));
   });

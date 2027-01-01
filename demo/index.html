@@ -3,16 +3,45 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ripple demo</title>
+    <title>Ripple demo</title>
+    <meta
+      name="description"
+      content="Real-time water waves, solved with eWave"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Ripple demo" />
+    <meta
+      property="og:description"
+      content="Real-time water waves, solved with eWave"
+    />
+    <meta property="og:url" content="https://kdingn.github.io/webgpu-ripple/" />
+    <meta
+      property="og:image"
+      content="https://kdingn.github.io/webgpu-ripple/share.png"
+    />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Ripples spreading on dark water" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <h1>ripple demo</h1>
+    <h1>Ripple demo</h1>
     <canvas aria-hidden="true"></canvas>
     <label>
       Click the water, or change the text
-      <input value="ripple demo" maxlength="12" autocomplete="off" spellcheck="false" />
+      <input
+        value="Ripple demo"
+        maxlength="12"
+        autocomplete="off"
+        spellcheck="false"
+      />
     </label>
+    <footer>
+      Real-time water waves, solved with eWave ·
+      <a href="https://github.com/kdingn/webgpu-ripple">GitHub</a>
+    </footer>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

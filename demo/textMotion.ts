@@ -62,15 +62,6 @@ export class TextMotion {
     this.#isMoving = true;
   }
 
-  /** 1 セルの見た目の大きさが変わるときに、文字の見た目を保つ */
-  rescale(ratio: number): void {
-    for (const letter of this.#letters) {
-      letter.x *= ratio;
-      letter.y *= ratio;
-      letter.fontSize *= ratio;
-    }
-  }
-
   /** elapsed 秒進める。描き直す必要があれば true を返す */
   advance(elapsed: number): boolean {
     if (!this.#isMoving) return false;

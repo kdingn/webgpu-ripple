@@ -1,6 +1,5 @@
 import { RippleSim } from "../src/core/rippleSim.ts";
-import { textDistance } from "./textDistance.ts";
-import type { TextLayout } from "./textLayout.ts";
+import { GRID_SIZE } from "./grid.ts";
 
 /** 位置はセル単位、depth は [m] */
 export interface Drop {
@@ -9,19 +8,14 @@ export interface Drop {
   depth: number;
 }
 
-export interface SimLayout {
-  gridWidth: number;
-  gridHeight: number;
-  textLayout: TextLayout;
-}
-
 /**
- * 最初に start を 1 回、そのあと step を送る。step のたびに StepResult が返る。
- * newText があれば、進める前に障害物をその文字に置き換える。
+ * 1 ステップ進める。そのたびに StepResult が返る。
+ * newDistance（障害物の縁までの距離）があれば、進める前に障害物を置き換える。
  */
-export type SimRequest =
-  | { type: "start"; layout: SimLayout }
-  | { type: "step"; drops: Drop[]; newText?: string };
+export interface StepRequest {
+  drops: Drop[];
+  newDistance?: Float64Array;
+}
 
 export interface StepResult {
   heights: Float32Array<ArrayBuffer>;
@@ -34,27 +28,19 @@ export interface StepResult {
 /** これより低い波は見えない [m] */
 const CALM_HEIGHT = 1e-6;
 
-let sim: RippleSim;
-let distance: Float64Array;
-let layout: SimLayout;
+const sim = new RippleSim({ gridWidth: GRID_SIZE, gridHeight: GRID_SIZE });
+let distance: Float64Array | undefined;
 
-self.onmessage = ({ data }: MessageEvent<SimRequest>) => {
-  if (data.type === "start") {
-    layout = data.layout;
-    sim = new RippleSim(layout);
-    return;
-  }
-
-  const { gridWidth, gridHeight, textLayout } = layout;
-  if (data.newText !== undefined) {
-    distance = textDistance(data.newText, textLayout, gridWidth, gridHeight);
+self.onmessage = ({ data }: MessageEvent<StepRequest>) => {
+  const startTime = performance.now();
+  if (data.newDistance) {
+    distance = data.newDistance;
     sim.setObstacle(distance);
   }
-
-  const startTime = performance.now();
   for (const { x, y, depth } of data.drops) {
-    const isOnWater = distance[Math.round(y) * gridWidth + Math.round(x)] >= 0;
-    if (isOnWater) sim.addDrop(x, y, depth);
+    const cell = Math.round(y) * GRID_SIZE + Math.round(x);
+    const isOnObstacle = distance !== undefined && distance[cell] < 0;
+    if (!isOnObstacle) sim.addDrop(x, y, depth);
   }
   sim.step();
   const heights = Float32Array.from(sim.heights);

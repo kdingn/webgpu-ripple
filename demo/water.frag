@@ -16,6 +16,10 @@ const float CELL_SIZE = 1.2 / 256.0;
 // 光の来る向き
 const vec3 LIGHT = vec3(-0.45, -0.585, 0.675);
 
+// 水面全体の明るさと鮮やかさ
+const float BRIGHTNESS = 1.8;
+const float SATURATION = 1.1;
+
 // 水面の傾き (x, y) と曲率 (z)。セルの間は 3 次 B スプラインで滑らかにつなぐ
 vec3 surfaceAt(vec2 cell) {
   vec2 base = floor(cell);
@@ -65,11 +69,13 @@ vec3 waterColor(vec3 surface, vec2 fromCenter) {
   vec3 halfway = normalize(LIGHT + vec3(0.0, 0.0, 1.0));
   float glint = pow(max(dot(normal, halfway), 0.0), 90.0);
 
-  return depths * (1.0 + 0.8 * focus)
+  vec3 water = depths * (1.0 + 0.8 * focus)
     + vec3(0.16, 0.50, 0.72) * max(facing, 0.0)
     + vec3(0.13, 0.10, 0.34) * max(-facing, 0.0)
     + vec3(0.12, 0.22, 0.28) * max(focus, 0.0)
     + vec3(0.51, 0.57, 0.60) * glint;
+  float luminance = dot(water, vec3(0.21, 0.72, 0.07));
+  return BRIGHTNESS * max(mix(vec3(luminance), water, SATURATION), 0.0);
 }
 
 void main() {
