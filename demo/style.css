@@ -27,7 +27,7 @@ canvas {
 
 label {
   position: fixed;
-  bottom: 24px;
+  bottom: 20vh;
   left: 50%;
   display: grid;
   gap: 8px;
@@ -49,6 +49,21 @@ input {
   /* iOS では 16px 未満だと入力時に画面が拡大される */
   font: inherit;
   font-size: 16px;
+}
+
+footer {
+  position: fixed;
+  bottom: 16px;
+  width: 100%;
+  text-align: center;
+  font-size: 12px;
+  /* 文字のない部分では、下の水面をクリックできる */
+  pointer-events: none;
+}
+
+a {
+  color: #c4d8e2;
+  pointer-events: auto;
 }
 
 input:focus {

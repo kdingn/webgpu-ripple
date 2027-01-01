@@ -1,4 +1,4 @@
-import type { SimLayout } from "./simWorker.ts";
+import { GRID_SIZE } from "./grid.ts";
 import { fillLetter } from "./textLayout.ts";
 import type { MovingLetter } from "./textMotion.ts";
 import fragmentSource from "./water.frag?raw";
@@ -17,30 +17,21 @@ const TEXT_UNIT = 1;
 export class Renderer {
   readonly #canvas: HTMLCanvasElement;
   readonly #gl: WebGL2RenderingContext;
-  readonly #layout: SimLayout;
   readonly #program: WebGLProgram;
-  readonly #textures: WebGLTexture[];
   readonly #textContext: OffscreenCanvasRenderingContext2D;
   #cellsPerPixel = 1;
 
-  constructor(
-    canvas: HTMLCanvasElement,
-    gl: WebGL2RenderingContext,
-    layout: SimLayout,
-  ) {
+  constructor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext) {
     this.#canvas = canvas;
     this.#gl = gl;
-    this.#layout = layout;
     this.#program = createProgram(gl);
     gl.useProgram(this.#program);
     gl.uniform1i(this.#uniform("heights"), HEIGHTS_UNIT);
     gl.uniform1i(this.#uniform("textImage"), TEXT_UNIT);
 
-    const { gridWidth, gridHeight } = layout;
-    const textTexture = createTexture(gl, TEXT_UNIT);
-    const heightsTexture = createTexture(gl, HEIGHTS_UNIT);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32F, gridWidth, gridHeight);
-    this.#textures = [textTexture, heightsTexture];
+    createTexture(gl, TEXT_UNIT);
+    createTexture(gl, HEIGHTS_UNIT);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32F, GRID_SIZE, GRID_SIZE);
 
     const textContext = new OffscreenCanvas(1, 1).getContext("2d");
     if (!textContext) throw new Error("Renderer: 2D canvas is not available");
@@ -84,15 +75,14 @@ export class Renderer {
 
   draw(heights: Float32Array): void {
     const gl = this.#gl;
-    const { gridWidth, gridHeight } = this.#layout;
     gl.activeTexture(gl.TEXTURE0 + HEIGHTS_UNIT);
     gl.texSubImage2D(
       gl.TEXTURE_2D,
       0,
       0,
       0,
-      gridWidth,
-      gridHeight,
+      GRID_SIZE,
+      GRID_SIZE,
       gl.RED,
       gl.FLOAT,
       heights,
@@ -100,17 +90,12 @@ export class Renderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
-  dispose(): void {
-    for (const texture of this.#textures) this.#gl.deleteTexture(texture);
-    this.#gl.deleteProgram(this.#program);
-  }
-
   #uniform(name: string): WebGLUniformLocation | null {
     return this.#gl.getUniformLocation(this.#program, name);
   }
 }
 
-function createTexture(gl: WebGL2RenderingContext, unit: number): WebGLTexture {
+function createTexture(gl: WebGL2RenderingContext, unit: number): void {
   const texture = gl.createTexture();
   gl.activeTexture(gl.TEXTURE0 + unit);
   gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -118,7 +103,6 @@ function createTexture(gl: WebGL2RenderingContext, unit: number): WebGLTexture {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  return texture;
 }
 
 function createProgram(gl: WebGL2RenderingContext): WebGLProgram {

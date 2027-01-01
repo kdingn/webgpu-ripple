@@ -1,5 +1,8 @@
 import { TIME_STEP } from "../src/core/rippleSim.ts";
-import type { Drop, SimLayout, SimRequest, StepResult } from "./simWorker.ts";
+import type { Drop, StepRequest, StepResult } from "./simWorker.ts";
+import { GRID_SIZE } from "./grid.ts";
+import type { TextLayout } from "./textLayout.ts";
+import type { TextRequest } from "./textWorker.ts";
 
 /** 表示より先に計算しておくステップ数の目安 */
 const TARGET_LEAD = 2;
@@ -19,32 +22,43 @@ export class Playback {
   readonly #worker = new Worker(new URL("./simWorker.ts", import.meta.url), {
     type: "module",
   });
+  /** 文字の形の計算には時間がかかるので、波の計算を止めないように分ける */
+  readonly #textWorker = new Worker(new URL("./textWorker.ts", import.meta.url), {
+    type: "module",
+  });
   /** 表示する水面 */
   readonly #heights: Float32Array;
   /** 表示する時刻の直前から、計算済みの最後までの水面 */
   readonly #snapshots: Snapshot[];
   #displayTime = 0;
   #drops: Drop[] = [];
-  #newText: string | undefined;
+  /** まだ計算を始めていない、最新の文字 */
+  #waitingText: TextRequest | undefined;
+  #isMeasuringText = false;
+  #newDistance: Float64Array | undefined;
   #isStepping = false;
   #isCalm = true;
   #stepDuration = TIME_STEP;
 
-  constructor(layout: SimLayout, text: string) {
-    this.#heights = new Float32Array(layout.gridWidth * layout.gridHeight);
+  constructor() {
+    this.#heights = new Float32Array(GRID_SIZE ** 2);
     this.#snapshots = [{ time: 0, heights: this.#heights.slice() }];
     this.#worker.onmessage = ({ data }: MessageEvent<StepResult>) =>
       this.#receive(data);
-    this.#send({ type: "start", layout });
-    this.setText(text);
+    this.#textWorker.onmessage = ({ data }: MessageEvent<Float64Array>) => {
+      this.#isMeasuringText = false;
+      this.#newDistance = data;
+      this.#measureText();
+    };
   }
 
   addDrop(drop: Drop): void {
     this.#drops.push(drop);
   }
 
-  setText(text: string): void {
-    this.#newText = text;
+  setText(text: string, layout: TextLayout): void {
+    this.#waitingText = { text, layout };
+    this.#measureText();
   }
 
   /** 表示を elapsed 秒進め、そのときの水面の高さを返す。返す配列は使い回す */
@@ -62,10 +76,6 @@ export class Playback {
     return this.#interpolate();
   }
 
-  stop(): void {
-    this.#worker.terminate();
-  }
-
   get #latest(): Snapshot {
     return this.#snapshots[this.#snapshots.length - 1];
   }
@@ -75,18 +85,27 @@ export class Playback {
     return (this.#latest.time - this.#displayTime) / TIME_STEP;
   }
 
-  #requestStep(): void {
-    const hasWork =
-      !this.#isCalm || this.#drops.length > 0 || this.#newText !== undefined;
-    if (!hasWork || this.#isStepping || this.#lead >= MAX_LEAD) return;
-    this.#isStepping = true;
-    this.#send({ type: "step", drops: this.#drops, newText: this.#newText });
-    this.#drops = [];
-    this.#newText = undefined;
+  #measureText(): void {
+    if (this.#waitingText === undefined || this.#isMeasuringText) return;
+    this.#isMeasuringText = true;
+    this.#textWorker.postMessage(this.#waitingText);
+    this.#waitingText = undefined;
   }
 
-  #send(request: SimRequest): void {
+  #requestStep(): void {
+    const hasWork =
+      !this.#isCalm ||
+      this.#drops.length > 0 ||
+      this.#newDistance !== undefined;
+    if (!hasWork || this.#isStepping || this.#lead >= MAX_LEAD) return;
+    this.#isStepping = true;
+    const request: StepRequest = {
+      drops: this.#drops,
+      newDistance: this.#newDistance,
+    };
     this.#worker.postMessage(request);
+    this.#drops = [];
+    this.#newDistance = undefined;
   }
 
   #receive({ heights, isCalm, duration }: StepResult): void {
