@@ -47,7 +47,7 @@ export class RippleSim {
   #state: WaveState;
   readonly #weights: WeightGrids;
   readonly #edgeDamping: Float64Array;
-  readonly #obstacle: Obstacle | undefined;
+  #obstacle: Obstacle | undefined;
 
   constructor({ gridWidth, gridHeight, obstacleDistance }: RippleSimOptions) {
     this.#weights = spectralWeightGrids(
@@ -63,27 +63,38 @@ export class RippleSim {
       gridHeight,
       EDGE_LAYER_CELLS,
     );
-    this.#obstacle =
-      obstacleDistance &&
-      createObstacle(
-        obstacleDistance,
-        WATER,
-        TIME_STEP,
-        CELL_SIZE,
-        gridWidth,
-        gridHeight,
-      );
     this.#state = {
       gridWidth,
       gridHeight,
       h: new Float64Array(gridWidth * gridHeight),
       phi: new Float64Array(gridWidth * gridHeight),
     };
+    if (obstacleDistance) this.setObstacle(obstacleDistance);
   }
 
   /** 水面の高さ [m]。step のたびに新しい配列になる */
   get heights(): Float64Array {
     return this.#state.h;
+  }
+
+  /** 波を残したまま、障害物を置き換える。distance は obstacleDistance と同じ形式 */
+  setObstacle(distance: ArrayLike<number>): void {
+    const { gridWidth, gridHeight, h, phi } = this.#state;
+    const obstacle = createObstacle(
+      distance,
+      WATER,
+      TIME_STEP,
+      CELL_SIZE,
+      gridWidth,
+      gridHeight,
+    );
+    // 前の障害物の内側には仮の値が入っているので、静止した水面に戻す
+    for (const { cell } of this.#obstacle?.mirrorCells ?? []) {
+      h[cell] = 0;
+      phi[cell] = 0;
+    }
+    fillObstacle(this.#state, obstacle);
+    this.#obstacle = obstacle;
   }
 
   /** (x, y) の水面を depth [m] だけ凹ませる */

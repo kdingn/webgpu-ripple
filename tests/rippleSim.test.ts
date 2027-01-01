@@ -21,6 +21,15 @@ function run(sim: RippleSim, steps: number): void {
   for (let step = 0; step < steps; step++) sim.step();
 }
 
+/** 中心 (centerX, centerY)、外側の半径 20、厚さ 3 セルの輪までの距離 */
+function ringAt(centerX: number, centerY: number): Float64Array {
+  return Float64Array.from({ length: gridWidth * gridHeight }, (_, i) => {
+    const x = i % gridWidth;
+    const y = Math.floor(i / gridWidth);
+    return Math.abs(Math.hypot(x - centerX, y - centerY) - 18.5) - 1.5;
+  });
+}
+
 describe("RippleSim", () => {
   it("stays still without drops", () => {
     const sim = new RippleSim({ gridWidth, gridHeight });
@@ -56,15 +65,7 @@ describe("RippleSim", () => {
   });
 
   it("blocks waves with the obstacle", () => {
-    // 中心 (128, 64)、外側の半径 20、厚さ 3 セルの輪
-    const ring = Float64Array.from(
-      { length: gridWidth * gridHeight },
-      (_, i) => {
-        const x = i % gridWidth;
-        const y = Math.floor(i / gridWidth);
-        return Math.abs(Math.hypot(x - 128, y - 64) - 18.5) - 1.5;
-      },
-    );
+    const ring = ringAt(128, 64);
     const open = new RippleSim({ gridWidth, gridHeight });
     const blocked = new RippleSim({
       gridWidth,
@@ -80,5 +81,35 @@ describe("RippleSim", () => {
     expect(peakWhere(blocked, insideRing)).toBeLessThan(
       0.1 * peakWhere(open, insideRing),
     );
+  });
+
+  it("keeps waves far away when the obstacle is replaced", () => {
+    const sim = new RippleSim({
+      gridWidth,
+      gridHeight,
+      obstacleDistance: ringAt(70, 64),
+    });
+    sim.addDrop(200, 64);
+    run(sim, 10);
+    const before = sim.heights.slice();
+    sim.setObstacle(ringAt(100, 64));
+    const change = sim.heights.map((value, i) => value - before[i]);
+    const farPeak = change.reduce(
+      (peak, value, i) =>
+        i % gridWidth > 125 ? Math.max(peak, Math.abs(value)) : peak,
+      0,
+    );
+    expect(farPeak).toBe(0);
+  });
+
+  it("does not blow up when the obstacle is replaced repeatedly", () => {
+    const sim = new RippleSim({ gridWidth, gridHeight });
+    for (let round = 0; round < 60; round++) {
+      sim.addDrop(60 + 2 * round, 30);
+      sim.setObstacle(ringAt(80 + ((round * 17) % 90), 64));
+      run(sim, 5);
+    }
+    run(sim, 300);
+    expect(peakWhere(sim)).toBeLessThan(1e-3);
   });
 });
