@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildKernels,
-  cropAroundOrigin,
-  nextPowerOfTwo,
-  realSpaceWeights,
+  spectralWeightGrids,
   spectralWeights,
   wavenumberAt,
   type WaterPhysics,
@@ -17,10 +14,6 @@ const water: WaterPhysics = {
 };
 const dt = 1 / 60;
 const dx = 1e-3;
-
-function sum(values: Float64Array): number {
-  return values.reduce((total, value) => total + value, 0);
-}
 
 describe("spectralWeights", () => {
   it("uses the limits at k = 0", () => {
@@ -71,75 +64,8 @@ describe("wavenumberAt", () => {
   });
 });
 
-describe("nextPowerOfTwo", () => {
-  it.each([
-    [1, 1],
-    [2, 2],
-    [3, 4],
-    [455, 512],
-    [512, 512],
-  ])("rounds %i up to %i", (n, expected) => {
-    expect(nextPowerOfTwo(n)).toBe(expected);
-  });
-});
-
-describe("realSpaceWeights", () => {
-  const fftWidth = 32;
-  const fftHeight = 16;
-  const grids = realSpaceWeights(water, dt, dx, fftWidth, fftHeight);
-
-  it("sums to the k = 0 weights over the whole grid", () => {
-    expect(sum(grids.c)).toBeCloseTo(1, 10);
-    expect(sum(grids.s)).toBeCloseTo(0, 10);
-    expect(sum(grids.t)).toBeCloseTo(water.gravity * dt, 10);
-  });
-
-  it("is symmetric under negating the offset", () => {
-    for (const grid of [grids.c, grids.s, grids.t]) {
-      for (let y = 0; y < fftHeight; y++) {
-        for (let x = 0; x < fftWidth; x++) {
-          const mirrored = ((fftHeight - y) % fftHeight) * fftWidth + ((fftWidth - x) % fftWidth);
-          expect(grid[y * fftWidth + x]).toBeCloseTo(grid[mirrored], 12);
-        }
-      }
-    }
-  });
-
+describe("spectralWeightGrids", () => {
   it("rejects a grid that is not a power of two", () => {
-    expect(() => realSpaceWeights(water, dt, dx, 12, 16)).toThrow();
-  });
-});
-
-describe("cropAroundOrigin", () => {
-  const fftWidth = 8;
-  const fftHeight = 4;
-  const grid = Float64Array.from({ length: fftWidth * fftHeight }, (_, i) => i);
-
-  it("puts the origin at the centre and wraps negative offsets", () => {
-    const cropped = cropAroundOrigin(grid, fftWidth, fftHeight, 3);
-    const at = (offsetX: number, offsetY: number) => cropped[(offsetY + 1) * 3 + (offsetX + 1)];
-    expect(at(0, 0)).toBe(grid[0]);
-    expect(at(1, 0)).toBe(grid[1]);
-    expect(at(-1, 0)).toBe(grid[fftWidth - 1]);
-    expect(at(0, -1)).toBe(grid[(fftHeight - 1) * fftWidth]);
-    expect(at(-1, -1)).toBe(grid[(fftHeight - 1) * fftWidth + fftWidth - 1]);
-  });
-
-  it.each([2, 0, 5])("rejects size %i", (size) => {
-    expect(() => cropAroundOrigin(grid, fftWidth, fftHeight, size)).toThrow();
-  });
-});
-
-describe("buildKernels", () => {
-  it("returns N x N weights that are symmetric about the centre", () => {
-    const size = 5;
-    const kernels = buildKernels(water, dt, dx, 30, 20, size);
-    expect(kernels.size).toBe(size);
-    for (const weights of [kernels.c, kernels.s, kernels.t]) {
-      expect(weights.length).toBe(size * size);
-      for (let i = 0; i < size * size; i++) {
-        expect(weights[i]).toBeCloseTo(weights[size * size - 1 - i], 12);
-      }
-    }
+    expect(() => spectralWeightGrids(water, dt, dx, 12, 16)).toThrow();
   });
 });

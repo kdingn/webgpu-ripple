@@ -29,6 +29,31 @@ function bitReversalTable(n: number): Uint32Array {
   return reversedIndex;
 }
 
+interface TrigTable {
+  cos: Float64Array;
+  sin: Float64Array;
+}
+
+const trigTables = new Map<number, TrigTable>();
+
+/** cos(2πi/n) と sin(2πi/n) の表 (0 ≤ i < n/2) */
+function trigTable(n: number): TrigTable {
+  const cached = trigTables.get(n);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const cos = new Float64Array(n / 2);
+  const sin = new Float64Array(n / 2);
+  for (let i = 0; i < n / 2; i++) {
+    const angle = (2 * Math.PI * i) / n;
+    cos[i] = Math.cos(angle);
+    sin[i] = Math.sin(angle);
+  }
+  const table = { cos, sin };
+  trigTables.set(n, table);
+  return table;
+}
+
 function swap(a: Float64Array, i: number, j: number): void {
   const tmp = a[i];
   a[i] = a[j];
@@ -97,13 +122,14 @@ export function fft(re: Float64Array, im: Float64Array, inverse = false): void {
 
   bitReversePermute(re, im);
 
+  const { cos, sin } = trigTable(n);
   const sign = inverse ? 1 : -1;
   for (let size = 2; size <= n; size *= 2) {
     const half = size / 2;
-    const angleStep = (sign * 2 * Math.PI) / size;
+    const tableStep = n / size;
     for (let k = 0; k < half; k++) {
-      const wRe = Math.cos(angleStep * k);
-      const wIm = Math.sin(angleStep * k);
+      const wRe = cos[k * tableStep];
+      const wIm = sign * sin[k * tableStep];
       for (let start = 0; start < n; start += size) {
         const a = start + k;
         const b = a + half;

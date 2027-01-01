@@ -95,23 +95,22 @@ $$
 | 波動方程式 | なし | CFL 条件 | 計算量が最小 | — | — |
 | 浅水方程式 | なし | CFL 条件 | 水深が波長より十分浅い流れの近似 | — | — |
 | iWave | あり（深い水の重力波） | 条件付き安定 | 近傍の重み付き畳み込み | 書籍 | J. Tessendorf, "Interactive Water Surfaces," in *Game Programming Gems 4*, A. Kirmse, Ed. Charles River Media, 2004, pp. 265–274. [link](https://www.gameenginegems.com/gemsdb/article.php?id=289) |
-| eWave | あり（任意の $\omega(k)$ を指定可） | $\Delta t$ に制約なし（窓を切る分は近似） | 時間方向の厳密解と N×N の窓での畳み込み | 技術ノート | J. Tessendorf, "eWave: Using an Exponential Solver on the iWave Problem," Technical Note, Clemson University, 2014. [link](https://jerrytessendorf.blogspot.com/2015/03/ewave-using-exponential-solver-on-iwave.html) |
+| eWave | あり（任意の $\omega(k)$ を指定可） | $\Delta t$ に制約なし（窓を切ると発散しうる） | 時間方向の厳密解。FFT または N×N の窓での畳み込み | 技術ノート | J. Tessendorf, "eWave: Using an Exponential Solver on the iWave Problem," Technical Note, Clemson University, 2014. [link](https://jerrytessendorf.blogspot.com/2015/03/ewave-using-exponential-solver-on-iwave.html) |
 | Wave Particles | なし（粒子は一定速度） | 無条件安定 | 波面を運ぶ粒子と高さ場への描画 | 論文 | C. Yuksel, D. H. House, and J. Keyser, "Wave Particles," *ACM Transactions on Graphics (Proc. SIGGRAPH)*, vol. 26, no. 3, 2007. [doi:10.1145/1276377.1276501](https://doi.org/10.1145/1276377.1276501) |
 | Water Surface Wavelets | あり（任意の関係を指定可） | CFL 条件の制約を受けづらい | 広い水面での細かい波の表現。波長と向きの分だけ増えるメモリと計算量 | 論文 | S. Jeschke, T. Skřivan, M. Müller-Fischer, N. Chentanez, M. Macklin, and C. Wojtan, "Water Surface Wavelets," *ACM Transactions on Graphics (Proc. SIGGRAPH)*, vol. 37, no. 4, 2018. [doi:10.1145/3197517.3201336](https://doi.org/10.1145/3197517.3201336) |
 
 ## 3. このプロジェクトの方針
 
-障害物での回折や干渉を見せるため、2.3 の近似手法から eWave の畳み込み形を選ぶ。
+2.3 の近似手法から eWave を選び、毎ステップ FFT で波数空間に移して進める。
 
 - 時間方向は厳密に解くので、$\Delta t$ を大きく取れる。
-- 波長による速さの違いと減衰は、起動時に作る畳み込みの重みに入るだけなので、物理量を変えれば重みを作り直すだけで済む。
+- 波長による速さの違いと減衰は、計算を始める前に作る波数ごとの重みに入るだけなので、物理量を変えれば重みを作り直すだけで済む。
+- 障害物は重みに関係しないので、計算の途中でも配置を変えられる。
 
 更新式と導出は [ewave.md](ewave.md) にまとめる。次の順に進める。
 
-1. 小さな窓（5×5 程度）の eWave で、GPU の計算、時間の進め方、表示を通す。
-2. 窓を 30×30 程度に広げ、深い水の重力波（$\omega = \sqrt{g k}$）で輪が何重にも広がることを確かめる。
-3. 障害物。障害物のマスクを毎ステップ $h$ と $\phi$ に掛ける。eWave と組み合わせた前例が見当たらないので、ここで確かめる。
-4. 表面張力の項 $\sigma k^3 / \rho$ を加える。
-5. 粘性による減衰を加える。
+1. CPU で、障害物のない水面に水滴を落とし、波紋が広がって外周から出ていくところまでを通す。表面張力と粘性による減衰は最初から含める。
+2. 計算と描画を GPU に移す。
+3. 障害物を置き、計算の途中で動かせるようにする。障害物の動きが立てる波は扱わない。
 
-検証は、周期境界で窓を格子全体にすると 1.3 の FFT 厳密解と一致することを基本にし、詳細は各段階で決める。
+検証は、定在波の解析解と一致することを基本にし、詳細は各段階で決める。
