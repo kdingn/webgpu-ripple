@@ -1,0 +1,87 @@
+#version 300 es
+precision highp float;
+precision highp sampler2D;
+
+// 水面の高さ [m]。1 画素が 1 セル
+uniform sampler2D heights;
+// 文字を塗った画像。画面と同じ画素数
+uniform sampler2D textImage;
+uniform vec2 screenSize;
+uniform float cellsPerPixel;
+
+out vec4 color;
+
+// セルの大きさ [m]
+const float CELL_SIZE = 1.2 / 256.0;
+// 光の来る向き
+const vec3 LIGHT = vec3(-0.45, -0.585, 0.675);
+
+// 水面の傾き (x, y) と曲率 (z)。セルの間は 3 次 B スプラインで滑らかにつなぐ
+vec3 surfaceAt(vec2 cell) {
+  vec2 base = floor(cell);
+  vec2 f = cell - base;
+  vec2 g = 1.0 - f;
+
+  // 周りの 4 × 4 セルに掛ける重みと、その 1 階微分、2 階微分
+  mat4x2 weight = mat4x2(
+    g * g * g,
+    3.0 * f * f * f - 6.0 * f * f + 4.0,
+    3.0 * g * g * g - 6.0 * g * g + 4.0,
+    f * f * f) / 6.0;
+  mat4x2 slope = mat4x2(
+    -g * g,
+    3.0 * f * f - 4.0 * f,
+    -3.0 * g * g + 4.0 * g,
+    f * f) / 2.0;
+  mat4x2 bend = mat4x2(g, 3.0 * f - 2.0, 3.0 * g - 2.0, f);
+
+  ivec2 lastCell = textureSize(heights, 0) - 1;
+  vec3 result = vec3(0.0);
+  for (int j = 0; j < 4; j++) {
+    for (int i = 0; i < 4; i++) {
+      ivec2 neighbor = ivec2(base) + ivec2(i, j) - 1;
+      float h = texelFetch(heights, clamp(neighbor, ivec2(0), lastCell), 0).r;
+      result += h * vec3(
+        slope[i].x * weight[j].y,
+        weight[i].x * slope[j].y,
+        bend[i].x * weight[j].y + weight[i].x * bend[j].y);
+    }
+  }
+  return result / vec3(CELL_SIZE, CELL_SIZE, CELL_SIZE * CELL_SIZE);
+}
+
+// 弱い波も見えるように、値を -1 から 1 に収める
+float compress(float value) {
+  return value / (1.0 + abs(value));
+}
+
+vec3 waterColor(vec3 surface, vec2 fromCenter) {
+  float facing = compress(55.0 * dot(surface.xy, normalize(LIGHT.xy)));
+  float focus = compress(0.5 * surface.z);
+  float centrality = smoothstep(1.1, 0.0, length(fromCenter * vec2(0.8, 1.3)));
+  vec3 depths = mix(vec3(0.010, 0.016, 0.030), vec3(0.020, 0.042, 0.070), centrality);
+
+  vec3 normal = normalize(vec3(-22.0 * surface.xy, 1.0));
+  vec3 halfway = normalize(LIGHT + vec3(0.0, 0.0, 1.0));
+  float glint = pow(max(dot(normal, halfway), 0.0), 90.0);
+
+  return depths * (1.0 + 0.8 * focus)
+    + vec3(0.16, 0.50, 0.72) * max(facing, 0.0)
+    + vec3(0.13, 0.10, 0.34) * max(-facing, 0.0)
+    + vec3(0.12, 0.22, 0.28) * max(focus, 0.0)
+    + vec3(0.51, 0.57, 0.60) * glint;
+}
+
+void main() {
+  // 格子と同じく、左上を原点、下を +y とする
+  vec2 pixel = vec2(gl_FragCoord.x, screenSize.y - gl_FragCoord.y);
+  vec2 fromCenter = pixel - 0.5 * screenSize;
+  vec2 gridSize = vec2(textureSize(heights, 0));
+  vec2 cell = 0.5 * gridSize + fromCenter * cellsPerPixel - 0.5;
+
+  vec3 water = waterColor(surfaceAt(cell), fromCenter / screenSize.y);
+  float shade = clamp(fromCenter.y * cellsPerPixel / 50.0 + 0.5, 0.0, 1.0);
+  vec3 textColor = mix(vec3(0.66, 0.77, 0.83), vec3(0.40, 0.53, 0.63), shade);
+  float coverage = texelFetch(textImage, ivec2(pixel), 0).r;
+  color = vec4(pow(mix(water, textColor, coverage), vec3(0.9)), 1.0);
+}
