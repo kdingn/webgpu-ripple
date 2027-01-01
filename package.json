@@ -1,0 +1,30 @@
+{
+  "name": "webgpu-ripple",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "dev": "vite demo",
+    "build": "tsc && vite build demo --base=./",
+    "test": "vitest run"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kdingn/webgpu-ripple.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "UNLICENSED",
+  "type": "module",
+  "private": true,
+  "bugs": {
+    "url": "https://github.com/kdingn/webgpu-ripple/issues"
+  },
+  "homepage": "https://github.com/kdingn/webgpu-ripple#readme",
+  "devDependencies": {
+    "@webgpu/types": "^0.1.74",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}
