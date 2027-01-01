@@ -2,7 +2,7 @@
   "name": "webgpu-ripple",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "exports": "./src/core/index.ts",
   "scripts": {
     "dev": "vite demo",
     "build": "tsc && vite build demo --base=./",
@@ -14,7 +14,7 @@
   },
   "keywords": [],
   "author": "",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "private": true,
   "bugs": {

@@ -1,23 +1,49 @@
-# WebGPU ripple
+[![WebGPU ripple](docs/banner.png)](https://kdingn.github.io/webgpu-ripple/)
 
-Real-time water waves that bounce off the text you type.
+A TypeScript library that simulates water ripples in real time. **[Open the demo](https://kdingn.github.io/webgpu-ripple/)**
 
-[![Ripples spreading on dark water](demo/public/share.png)](https://kdingn.github.io/webgpu-ripple/)
+## How it works
 
-**[Open the demo](https://kdingn.github.io/webgpu-ripple/)**
+Linear water waves, including surface tension and viscosity, are solved in spectral space with an FFT. Each wavenumber is advanced exactly in time, based on eWave [1]. Near obstacles, a polynomial approximation handles the reflections.
 
-The waves are solved with [eWave](https://jerrytessendorf.blogspot.com/2015/03/ewave-using-exponential-solver-on-iwave.html), extended with surface tension, viscosity, and reflection at obstacles. The simulation currently runs on the CPU; a WebGPU version is planned.
+[1] J. Tessendorf, "eWave: Using an Exponential Solver on the iWave Problem," Technical Note, Clemson University, 2014. [link](https://jerrytessendorf.blogspot.com/2015/03/ewave-using-exponential-solver-on-iwave.html)
 
-## Run locally
+The derivation is in [docs/ewave.md](docs/ewave.md) (Japanese).
 
-Requires Node.js 26.
+## Install
 
 ```sh
-npm install
-npm run dev
+npm install github:kdingn/webgpu-ripple
 ```
 
-## Docs (Japanese)
+The package contains TypeScript source, so use it with a bundler such as Vite, and turn on `allowImportingTsExtensions` in `tsconfig.json` (already on in Vite templates).
 
-- [Ripple physics and choice of model](docs/ripple-physics.md)
-- [Derivation of the eWave update](docs/ewave.md)
+## Usage
+
+```ts
+import { RippleSim, TIME_STEP } from "webgpu-ripple";
+
+const size = 256; // power of two
+const sim = new RippleSim({ gridWidth: size, gridHeight: size });
+
+sim.addDrop(160, 128); // position in cells
+
+setInterval(() => {
+  sim.step();
+  draw(sim.heights); // surface height [m] of each cell, row by row
+}, 1000 * TIME_STEP);
+```
+
+`draw` is your own rendering code. To add an obstacle, pass the distance from each cell to its edge, in cells and negative inside:
+
+```ts
+// A circle of radius 20 at (90, 128)
+const distance = Float64Array.from({ length: size * size }, (_, cell) =>
+  Math.hypot((cell % size) - 90, Math.floor(cell / size) - 128) - 20,
+);
+sim.setObstacle(distance);
+```
+
+## License
+
+[MIT](LICENSE)
