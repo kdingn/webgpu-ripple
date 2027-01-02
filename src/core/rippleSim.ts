@@ -96,7 +96,8 @@ export class RippleSim {
     }
     fillObstacle(this.#state, obstacle);
     this.#obstacle = obstacle;
-    this.#isObstacle = Uint8Array.from(distance, (d) => (d < 0 ? 1 : 0));
+    this.#isObstacle = new Uint8Array(h.length);
+    for (const { cell } of obstacle.mirrorCells) this.#isObstacle[cell] = 1;
   }
 
   /** (x, y) の水面を depth [m] だけ凹ませる。障害物の向こう側は凹ませない */

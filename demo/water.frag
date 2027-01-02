@@ -20,11 +20,29 @@ const vec3 LIGHT = vec3(-0.45, -0.585, 0.675);
 const float BRIGHTNESS = 1.8;
 const float SATURATION = 1.1;
 
+// 大きくするほど、文字の間などに残る弱い揺れが見えにくくなる
+const float QUIET_LEVEL = 0.05;
+
 // これより大きい値は、水ではなく障害物のセルを表す
 const float OBSTACLE_HEIGHT = 0.1;
 
+// 4 × 4 セルの高さ patchHeights の中で、2 つのセルの間に障害物があるか
+bool isSeparated(float patchHeights[16], ivec2 from, ivec2 to) {
+  ivec2 delta = to - from;
+  int count = max(abs(delta.x), abs(delta.y));
+  for (int n = 1; n < count; n++) {
+    vec2 between = vec2(from) + vec2(delta) * float(n) / float(count);
+    // 2 つのセルのちょうど間を通るときは、両方が障害物のときだけ遮る
+    ivec2 a = ivec2(between + 0.49);
+    ivec2 b = ivec2(between + 0.51);
+    float lower = min(patchHeights[4 * a.y + a.x], patchHeights[4 * b.y + b.x]);
+    if (lower > OBSTACLE_HEIGHT) return true;
+  }
+  return false;
+}
+
 // 水面の傾き (x, y) と曲率 (z)。セルの間は 3 次 B スプラインで滑らかにつなぐ。
-// 文字の向こう側の波が透けて見えないように、水のセルだけの加重平均をとる
+// 文字の向こう側の波が透けて見えないように、最も近い水のセルと同じ側だけの加重平均をとる
 vec3 surfaceAt(vec2 cell) {
   vec2 base = floor(cell);
   vec2 f = cell - base;
@@ -44,14 +62,30 @@ vec3 surfaceAt(vec2 cell) {
   mat4x2 bend = mat4x2(g, 3.0 * f - 2.0, 3.0 * g - 2.0, f);
 
   ivec2 lastCell = textureSize(heights, 0) - 1;
+  float patchHeights[16];
+  ivec2 nearest = ivec2(0);
+  float nearestWeight = 0.0;
+  for (int j = 0; j < 4; j++) {
+    for (int i = 0; i < 4; i++) {
+      ivec2 neighbor = ivec2(base) + ivec2(i, j) - 1;
+      float h = texelFetch(heights, clamp(neighbor, ivec2(0), lastCell), 0).r;
+      patchHeights[4 * j + i] = h;
+      float w = weight[i].x * weight[j].y;
+      if (h < OBSTACLE_HEIGHT && w > nearestWeight) {
+        nearest = ivec2(i, j);
+        nearestWeight = w;
+      }
+    }
+  }
+
   // 高さの加重和と重みの和。xy は 1 階微分、z はラプラシアン、w は値
   vec4 heightSum = vec4(0.0);
   vec4 weightSum = vec4(0.0);
   for (int j = 0; j < 4; j++) {
     for (int i = 0; i < 4; i++) {
-      ivec2 neighbor = ivec2(base) + ivec2(i, j) - 1;
-      float h = texelFetch(heights, clamp(neighbor, ivec2(0), lastCell), 0).r;
+      float h = patchHeights[4 * j + i];
       if (h > OBSTACLE_HEIGHT) continue;
+      if (isSeparated(patchHeights, nearest, ivec2(i, j))) continue;
       vec4 w = vec4(
         slope[i].x * weight[j].y,
         weight[i].x * slope[j].y,
@@ -67,14 +101,16 @@ vec3 surfaceAt(vec2 cell) {
   vec2 gradient = (heightSum.xy - mean * weightSum.xy) / total;
   float laplacian = (heightSum.z - mean * weightSum.z
     - 2.0 * dot(gradient, weightSum.xy)) / total;
-  // 周りがほとんど障害物の所では値が不安定になるので、平らに近づける
-  float reliability = smoothstep(0.0, 0.4, weightSum.w);
-  return reliability * vec3(gradient / CELL_SIZE, laplacian / (CELL_SIZE * CELL_SIZE));
+  // 周りに障害物が多い所では値が不安定になるので、平らに近づける。曲率は特に乱れやすい
+  gradient *= smoothstep(0.0, 0.4, weightSum.w);
+  laplacian *= smoothstep(0.6, 1.0, weightSum.w);
+  return vec3(gradient / CELL_SIZE, laplacian / (CELL_SIZE * CELL_SIZE));
 }
 
-// 弱い波も見えるように、値を -1 から 1 に収める
+// 値を -1 から 1 に収める。QUIET_LEVEL より弱い波は、揺れが目立たないように抑える
 float compress(float value) {
-  return value / (1.0 + abs(value));
+  float strength = abs(value);
+  return value / (1.0 + strength) * strength / (QUIET_LEVEL + strength);
 }
 
 vec3 waterColor(vec3 surface, vec2 fromCenter) {

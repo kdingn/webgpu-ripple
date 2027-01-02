@@ -106,6 +106,23 @@ describe("applyObstacle", () => {
     );
   });
 
+  it("reflects waves smoothly from a slanted wall", () => {
+    const [normalX, normalY] = [Math.cos(0.5), Math.sin(0.5)];
+    const wall: CellFunction = (x, y) =>
+      (x - 50) * normalX + (y - 50) * normalY;
+    const drop: [number, number] = [50 + 12 * normalX, 50 + 12 * normalY];
+    const mirrored: [number, number] = [50 - 12 * normalX, 50 - 12 * normalY];
+    const actual = advance(dropsAt(drop), 24, wall, 0);
+    const expected = advance(dropsAt(drop, mirrored), 24);
+
+    const nearWall = (x: number, y: number) =>
+      wall(x, y) >= 0 && wall(x, y) < 6 && Math.hypot(x - 50, y - 50) < 25;
+    const error = actual.h.map((value, i) => value - expected.h[i]);
+    expect(peakWhere(error, nearWall)).toBeLessThan(
+      0.25 * peakWhere(expected.h, nearWall),
+    );
+  });
+
   it("keeps waves from passing through a thin wall", () => {
     const peakInside = (distance?: CellFunction) => {
       let state = dropsAt([64, 36]);

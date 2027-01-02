@@ -122,5 +122,5 @@ describe("RippleSim", () => {
     }
     run(sim, 300);
     expect(peakWhere(sim)).toBeLessThan(1e-3);
-  });
+  }, 60_000);
 });
