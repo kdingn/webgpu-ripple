@@ -48,6 +48,7 @@ export class RippleSim {
   readonly #weights: WeightGrids;
   readonly #edgeDamping: Float64Array;
   #obstacle: Obstacle | undefined;
+  #isObstacle: Uint8Array | undefined;
 
   constructor({ gridWidth, gridHeight, obstacleDistance }: RippleSimOptions) {
     this.#weights = spectralWeightGrids(
@@ -95,9 +96,10 @@ export class RippleSim {
     }
     fillObstacle(this.#state, obstacle);
     this.#obstacle = obstacle;
+    this.#isObstacle = Uint8Array.from(distance, (d) => (d < 0 ? 1 : 0));
   }
 
-  /** (x, y) の水面を depth [m] だけ凹ませる */
+  /** (x, y) の水面を depth [m] だけ凹ませる。障害物の向こう側は凹ませない */
   addDrop(x: number, y: number, depth = 1e-3): void {
     const { gridWidth, gridHeight, h } = this.#state;
     const radius = DROP_RADIUS / CELL_SIZE;
@@ -109,12 +111,28 @@ export class RippleSim {
     const bottom = Math.min(gridHeight - 1, Math.floor(y + reach));
     for (let cellY = top; cellY <= bottom; cellY++) {
       for (let cellX = left; cellX <= right; cellX++) {
+        if (this.#isBlocked(x, y, cellX, cellY)) continue;
         const distanceSquared = (cellX - x) ** 2 + (cellY - y) ** 2;
         h[cellY * gridWidth + cellX] -=
           depth * Math.exp(-distanceSquared / radius ** 2);
       }
     }
     if (this.#obstacle) fillObstacle(this.#state, this.#obstacle);
+  }
+
+  /** 2 点を結ぶ線分が障害物を通るか */
+  #isBlocked(fromX: number, fromY: number, toX: number, toY: number): boolean {
+    if (!this.#isObstacle) return false;
+    const { gridWidth, gridHeight } = this.#state;
+    const samples = Math.ceil(4 * Math.hypot(toX - fromX, toY - fromY));
+    for (let n = 0; n <= samples; n++) {
+      const ratio = samples === 0 ? 0 : n / samples;
+      const x = Math.round(fromX + ratio * (toX - fromX));
+      const y = Math.round(fromY + ratio * (toY - fromY));
+      const isInGrid = x >= 0 && x < gridWidth && y >= 0 && y < gridHeight;
+      if (isInGrid && this.#isObstacle[y * gridWidth + x]) return true;
+    }
+    return false;
   }
 
   /** TIME_STEP だけ進める */

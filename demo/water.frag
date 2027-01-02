@@ -2,7 +2,7 @@
 precision highp float;
 precision highp sampler2D;
 
-// 水面の高さ [m]。1 画素が 1 セル
+// 水面の高さ [m]。1 画素が 1 セル。障害物のセルには大きな値が入る
 uniform sampler2D heights;
 // 文字を塗った画像。画面と同じ画素数
 uniform sampler2D textImage;
@@ -20,7 +20,11 @@ const vec3 LIGHT = vec3(-0.45, -0.585, 0.675);
 const float BRIGHTNESS = 1.8;
 const float SATURATION = 1.1;
 
-// 水面の傾き (x, y) と曲率 (z)。セルの間は 3 次 B スプラインで滑らかにつなぐ
+// これより大きい値は、水ではなく障害物のセルを表す
+const float OBSTACLE_HEIGHT = 0.1;
+
+// 水面の傾き (x, y) と曲率 (z)。セルの間は 3 次 B スプラインで滑らかにつなぐ。
+// 文字の向こう側の波が透けて見えないように、水のセルだけの加重平均をとる
 vec3 surfaceAt(vec2 cell) {
   vec2 base = floor(cell);
   vec2 f = cell - base;
@@ -40,18 +44,32 @@ vec3 surfaceAt(vec2 cell) {
   mat4x2 bend = mat4x2(g, 3.0 * f - 2.0, 3.0 * g - 2.0, f);
 
   ivec2 lastCell = textureSize(heights, 0) - 1;
-  vec3 result = vec3(0.0);
+  // 高さの加重和と重みの和。xy は 1 階微分、z はラプラシアン、w は値
+  vec4 heightSum = vec4(0.0);
+  vec4 weightSum = vec4(0.0);
   for (int j = 0; j < 4; j++) {
     for (int i = 0; i < 4; i++) {
       ivec2 neighbor = ivec2(base) + ivec2(i, j) - 1;
       float h = texelFetch(heights, clamp(neighbor, ivec2(0), lastCell), 0).r;
-      result += h * vec3(
+      if (h > OBSTACLE_HEIGHT) continue;
+      vec4 w = vec4(
         slope[i].x * weight[j].y,
         weight[i].x * slope[j].y,
-        bend[i].x * weight[j].y + weight[i].x * bend[j].y);
+        bend[i].x * weight[j].y + weight[i].x * bend[j].y,
+        weight[i].x * weight[j].y);
+      heightSum += h * w;
+      weightSum += w;
     }
   }
-  return result / vec3(CELL_SIZE, CELL_SIZE, CELL_SIZE * CELL_SIZE);
+  // 商の微分
+  float total = max(weightSum.w, 0.05);
+  float mean = heightSum.w / total;
+  vec2 gradient = (heightSum.xy - mean * weightSum.xy) / total;
+  float laplacian = (heightSum.z - mean * weightSum.z
+    - 2.0 * dot(gradient, weightSum.xy)) / total;
+  // 周りがほとんど障害物の所では値が不安定になるので、平らに近づける
+  float reliability = smoothstep(0.0, 0.4, weightSum.w);
+  return reliability * vec3(gradient / CELL_SIZE, laplacian / (CELL_SIZE * CELL_SIZE));
 }
 
 // 弱い波も見えるように、値を -1 から 1 に収める

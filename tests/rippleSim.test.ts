@@ -83,6 +83,17 @@ describe("RippleSim", () => {
     );
   });
 
+  it("does not dent the water behind the obstacle", () => {
+    const sim = new RippleSim({
+      gridWidth,
+      gridHeight,
+      obstacleDistance: ringAt(128, 64),
+    });
+    sim.addDrop(128 - 23, 64);
+    expect(peakWhere(sim, (x, y) => Math.hypot(x - 128, y - 64) < 17)).toBe(0);
+    expect(sim.heights[64 * gridWidth + 128 - 23]).toBeLessThan(0);
+  });
+
   it("keeps waves far away when the obstacle is replaced", () => {
     const sim = new RippleSim({
       gridWidth,

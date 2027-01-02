@@ -18,6 +18,7 @@ export interface StepRequest {
 }
 
 export interface StepResult {
+  /** 水面の高さ [m]。障害物のセルでは OBSTACLE_HEIGHT */
   heights: Float32Array<ArrayBuffer>;
   /** 波が見えないほど小さくなった */
   isCalm: boolean;
@@ -28,6 +29,9 @@ export interface StepResult {
 /** これより低い波は見えない [m] */
 const CALM_HEIGHT = 1e-6;
 
+/** 描画で障害物のセルを見分けるための、波ではありえない高さ [m] */
+const OBSTACLE_HEIGHT = 1e9;
+
 const sim = new RippleSim({ gridWidth: GRID_SIZE, gridHeight: GRID_SIZE });
 let distance: Float64Array | undefined;
 
@@ -37,16 +41,16 @@ self.onmessage = ({ data }: MessageEvent<StepRequest>) => {
     distance = data.newDistance;
     sim.setObstacle(distance);
   }
-  for (const { x, y, depth } of data.drops) {
-    const cell = Math.round(y) * GRID_SIZE + Math.round(x);
-    const isOnObstacle = distance !== undefined && distance[cell] < 0;
-    if (!isOnObstacle) sim.addDrop(x, y, depth);
-  }
+  for (const { x, y, depth } of data.drops) sim.addDrop(x, y, depth);
   sim.step();
   const heights = Float32Array.from(sim.heights);
+  const isCalm = heights.every((height) => Math.abs(height) < CALM_HEIGHT);
+  distance?.forEach((d, cell) => {
+    if (d < 0) heights[cell] = OBSTACLE_HEIGHT;
+  });
   const result: StepResult = {
     heights,
-    isCalm: heights.every((height) => Math.abs(height) < CALM_HEIGHT),
+    isCalm,
     duration: (performance.now() - startTime) / 1000,
   };
   self.postMessage(result, { transfer: [heights.buffer] });
