@@ -1,1 +1,2 @@
-export { RippleSim, TIME_STEP, type RippleSimOptions } from "./rippleSim.ts";
+export { RippleSim, type RippleSimOptions } from "./rippleSim.ts";
+export { TIME_STEP } from "./settings.ts";

@@ -1,9 +1,12 @@
 #version 300 es
 precision highp float;
 precision highp sampler2D;
+precision highp usampler2D;
 
-// 水面の高さ [m]。1 画素が 1 セル。障害物のセルには大きな値が入る
+// 水面の高さ [m]。1 画素が 1 セル
 uniform sampler2D heights;
+// 各セルが水か、右隣と下隣のセルに水がつながっているか
+uniform usampler2D passages;
 // 文字を塗った画像。画面と同じ画素数
 uniform sampler2D textImage;
 uniform vec2 screenSize;
@@ -23,26 +26,52 @@ const float SATURATION = 1.1;
 // 大きくするほど、文字の間などに残る弱い揺れが見えにくくなる
 const float QUIET_LEVEL = 0.05;
 
-// これより大きい値は、水ではなく障害物のセルを表す
-const float OBSTACLE_HEIGHT = 0.1;
+// 水のセルが少ない所で、延長した水面が傾きすぎるのを防ぐ
+const float RIDGE = 0.02;
 
-// 4 × 4 セルの高さ patchHeights の中で、2 つのセルの間に障害物があるか
-bool isSeparated(float patchHeights[16], ivec2 from, ivec2 to) {
-  ivec2 delta = to - from;
+// src/core/obstacle.ts の PASSAGE と同じ値
+const uint WATER = 1u;
+const uint RIGHT = 2u;
+const uint BELOW = 4u;
+
+// 4 × 4 セルの passages の (x, y) の値に、passage のビットがあるか
+bool hasPassage(uint cells[16], int x, int y, uint passage) {
+  return (cells[4 * y + x] & passage) != 0u;
+}
+
+// 縦横斜めに隣り合うセルの間で、水がつながっているか
+bool isOpen(uint cells[16], ivec2 a, ivec2 b) {
+  int left = min(a.x, b.x);
+  int top = min(a.y, b.y);
+  bool opensXAtA = a.x == b.x || hasPassage(cells, left, a.y, RIGHT);
+  bool opensXAtB = a.x == b.x || hasPassage(cells, left, b.y, RIGHT);
+  bool opensYAtA = a.y == b.y || hasPassage(cells, a.x, top, BELOW);
+  bool opensYAtB = a.y == b.y || hasPassage(cells, b.x, top, BELOW);
+  return (opensXAtA && opensYAtB) || (opensYAtA && opensXAtB);
+}
+
+// 2 つのセルを結ぶ線分に沿って、水がつながっているか
+bool isConnected(uint cells[16], ivec2 start, ivec2 end) {
+  ivec2 delta = end - start;
   int count = max(abs(delta.x), abs(delta.y));
-  for (int n = 1; n < count; n++) {
-    vec2 between = vec2(from) + vec2(delta) * float(n) / float(count);
-    // 2 つのセルのちょうど間を通るときは、両方が障害物のときだけ遮る
-    ivec2 a = ivec2(between + 0.49);
-    ivec2 b = ivec2(between + 0.51);
-    float lower = min(patchHeights[4 * a.y + a.x], patchHeights[4 * b.y + b.x]);
-    if (lower > OBSTACLE_HEIGHT) return true;
+  ivec2 cell = start;
+  for (int n = 1; n <= count; n++) {
+    ivec2 next = ivec2(vec2(start) + vec2(delta) * float(n) / float(count) + 0.5);
+    if (!isOpen(cells, cell, next)) return false;
+    cell = next;
   }
-  return false;
+  return true;
+}
+
+// 4 × 4 セルの中の、位置 f から見たセル (i, j) の (x, y, 半径の 2 乗 / 2)
+vec3 offsetFrom(vec2 f, int i, int j) {
+  vec2 position = vec2(i, j) - 1.0 - f;
+  return vec3(position, dot(position, position) / 2.0);
 }
 
 // 水面の傾き (x, y) と曲率 (z)。セルの間は 3 次 B スプラインで滑らかにつなぐ。
-// 文字の向こう側の波が透けて見えないように、最も近い水のセルと同じ側だけの加重平均をとる
+// 文字の向こう側の波が透けて見えないように、最も近い水のセルと同じ側だけを使い、
+// 障害物のセルの高さは、そのまわりの水面を延長して補う
 vec3 surfaceAt(vec2 cell) {
   vec2 base = floor(cell);
   vec2 f = cell - base;
@@ -63,48 +92,66 @@ vec3 surfaceAt(vec2 cell) {
 
   ivec2 lastCell = textureSize(heights, 0) - 1;
   float patchHeights[16];
+  uint patchPassages[16];
   ivec2 nearest = ivec2(0);
   float nearestWeight = 0.0;
   for (int j = 0; j < 4; j++) {
     for (int i = 0; i < 4; i++) {
-      ivec2 neighbor = ivec2(base) + ivec2(i, j) - 1;
-      float h = texelFetch(heights, clamp(neighbor, ivec2(0), lastCell), 0).r;
-      patchHeights[4 * j + i] = h;
+      ivec2 neighbor = clamp(ivec2(base) + ivec2(i, j) - 1, ivec2(0), lastCell);
+      patchHeights[4 * j + i] = texelFetch(heights, neighbor, 0).r;
+      patchPassages[4 * j + i] = texelFetch(passages, neighbor, 0).r;
       float w = weight[i].x * weight[j].y;
-      if (h < OBSTACLE_HEIGHT && w > nearestWeight) {
+      if (hasPassage(patchPassages, i, j, WATER) && w > nearestWeight) {
         nearest = ivec2(i, j);
         nearestWeight = w;
       }
     }
   }
 
-  // 高さの加重和と重みの和。xy は 1 階微分、z はラプラシアン、w は値
-  vec4 heightSum = vec4(0.0);
-  vec4 weightSum = vec4(0.0);
+  // 同じ側の水のセルに、オフセット (x, y, 半径の 2 乗 / 2) の 1 次式を最小二乗法で当てはめる
+  bool isUsed[16];
+  float origin = patchHeights[4 * nearest.y + nearest.x];
+  float total = 1e-6;
+  float heightSum = 0.0;
+  vec3 offsetSum = vec3(0.0);
+  vec3 heightProducts = vec3(0.0);
+  mat3 offsetProducts = mat3(0.0);
   for (int j = 0; j < 4; j++) {
     for (int i = 0; i < 4; i++) {
-      float h = patchHeights[4 * j + i];
-      if (h > OBSTACLE_HEIGHT) continue;
-      if (isSeparated(patchHeights, nearest, ivec2(i, j))) continue;
-      vec4 w = vec4(
-        slope[i].x * weight[j].y,
-        weight[i].x * slope[j].y,
-        bend[i].x * weight[j].y + weight[i].x * bend[j].y,
-        weight[i].x * weight[j].y);
-      heightSum += h * w;
-      weightSum += w;
+      int index = 4 * j + i;
+      isUsed[index] = hasPassage(patchPassages, i, j, WATER)
+        && isConnected(patchPassages, nearest, ivec2(i, j));
+      if (!isUsed[index]) continue;
+      float w = weight[i].x * weight[j].y;
+      float height = patchHeights[index] - origin;
+      vec3 offset = offsetFrom(f, i, j);
+      total += w;
+      heightSum += w * height;
+      offsetSum += w * offset;
+      heightProducts += w * height * offset;
+      offsetProducts += w * outerProduct(offset, offset);
     }
   }
-  // 商の微分
-  float total = max(weightSum.w, 0.05);
-  float mean = heightSum.w / total;
-  vec2 gradient = (heightSum.xy - mean * weightSum.xy) / total;
-  float laplacian = (heightSum.z - mean * weightSum.z
-    - 2.0 * dot(gradient, weightSum.xy)) / total;
-  // 周りに障害物が多い所では値が不安定になるので、平らに近づける。曲率は特に乱れやすい
-  gradient *= smoothstep(0.0, 0.4, weightSum.w);
-  laplacian *= smoothstep(0.6, 1.0, weightSum.w);
-  return vec3(gradient / CELL_SIZE, laplacian / (CELL_SIZE * CELL_SIZE));
+  float meanHeight = heightSum / total;
+  vec3 meanOffset = offsetSum / total;
+  vec3 covariance = heightProducts / total - meanHeight * meanOffset;
+  mat3 spread = offsetProducts / total - outerProduct(meanOffset, meanOffset) + mat3(RIDGE);
+  vec3 fit = inverse(spread) * covariance;
+
+  // 当てはめた式に、残りの差の B スプラインを足す。障害物のセルでは差を 0 とみなす
+  vec3 surface = vec3(fit.xy, 2.0 * fit.z);
+  for (int j = 0; j < 4; j++) {
+    for (int i = 0; i < 4; i++) {
+      if (!isUsed[4 * j + i]) continue;
+      float fitted = meanHeight + dot(fit, offsetFrom(f, i, j) - meanOffset);
+      float difference = patchHeights[4 * j + i] - origin - fitted;
+      surface += difference * vec3(
+        slope[i].x * weight[j].y,
+        weight[i].x * slope[j].y,
+        bend[i].x * weight[j].y + weight[i].x * bend[j].y);
+    }
+  }
+  return vec3(surface.xy / CELL_SIZE, surface.z / (CELL_SIZE * CELL_SIZE));
 }
 
 // 値を -1 から 1 に収める。QUIET_LEVEL より弱い波は、揺れが目立たないように抑える

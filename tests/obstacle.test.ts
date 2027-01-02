@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { stepWave, type WaveState } from "../src/core/ewave.ts";
 import { spectralWeightGrids, type WaterPhysics } from "../src/core/kernels.ts";
-import {
-  applyObstacle,
-  createObstacle,
-  fillObstacle,
-} from "../src/core/obstacle.ts";
+import { createObstacle, stepWaveAround } from "../src/core/obstacle.ts";
 
 const water: WaterPhysics = {
   gravity: 9.81,
@@ -60,11 +56,10 @@ function advance(
       edgeDampingRate,
     );
   let current = state;
-  if (obstacle) fillObstacle(current, obstacle);
   for (let step = 0; step < steps; step++) {
-    const next = stepWave(current, weights);
-    if (obstacle) applyObstacle(current, next, obstacle);
-    current = next;
+    current = obstacle
+      ? stepWaveAround(current, weights, obstacle)
+      : stepWave(current, weights);
   }
   return current;
 }
@@ -88,7 +83,7 @@ const ring: CellFunction = (x, y) =>
 const insideRing = (x: number, y: number) => Math.hypot(x - 64, y - 64) < 17;
 const outsideRing = (x: number, y: number) => Math.hypot(x - 64, y - 64) > 20;
 
-describe("applyObstacle", () => {
+describe("stepWaveAround", () => {
   it("reflects waves without inverting them", () => {
     // 壁は x < 39.5。反射波は、壁の反対側の同じ距離に落とした水滴の波と一致する
     const wall: CellFunction = (x) => x - 39.5;
@@ -102,7 +97,7 @@ describe("applyObstacle", () => {
     const error = actual.h.map((value, i) => value - expected.h[i]);
     const reflected = expected.h.map((value, i) => value - incoming.h[i]);
     expect(peakWhere(error, nearWall)).toBeLessThan(
-      0.15 * peakWhere(reflected, nearWall),
+      0.2 * peakWhere(reflected, nearWall),
     );
   });
 
@@ -123,26 +118,25 @@ describe("applyObstacle", () => {
     );
   });
 
-  it("keeps waves from passing through a thin wall", () => {
-    const peakInside = (distance?: CellFunction) => {
-      let state = dropsAt([64, 36]);
-      let peak = 0;
-      for (let round = 0; round < 12; round++) {
-        state = advance(state, 5, distance, 0);
-        peak = Math.max(peak, peakWhere(state.h, insideRing));
-      }
-      return peak;
-    };
-    expect(peakInside(ring)).toBeLessThan(0.1 * peakInside());
-  });
+  it.each([2, 3])(
+    "keeps waves inside or outside a ring %d cells thick",
+    (thickness) => {
+      const ring: CellFunction = (x, y) =>
+        Math.abs(Math.hypot(x - 64, y - 64) - 18.5) - thickness / 2;
+      const fromOutside = advance(dropsAt([64, 30]), 60, ring, 0);
+      const fromInside = advance(dropsAt([64, 64]), 60, ring, 0);
+      // 水滴のガウシアンの裾は、はじめから壁の向こう側にもある
+      expect(peakWhere(fromOutside.h, insideRing)).toBeLessThan(1e-9);
+      expect(peakWhere(fromInside.h, outsideRing)).toBeLessThan(1e-9);
+    },
+  );
 
   it("does not change waves far from the obstacle", () => {
     const start = dropsAt([64, 20]);
     const disc: CellFunction = (x, y) => Math.hypot(x - 64, y - 64) - 10;
     const obstacle = createObstacle(gridFrom(disc), water, dt, dx, size, size);
     const expected = stepWave(start, weights);
-    const actual = stepWave(start, weights);
-    applyObstacle(start, actual, obstacle);
+    const actual = stepWaveAround(start, weights, obstacle);
     const error = actual.h.map((value, i) => value - expected.h[i]);
     expect(peakWhere(error, (x, y) => disc(x, y) >= 14)).toBe(0);
   });

@@ -1,23 +1,29 @@
-import type { WaveState } from "./ewave.ts";
-import { spectralWeights, type WaterPhysics } from "./kernels.ts";
+import { stepWave, type WaveState } from "./ewave.ts";
+import {
+  gridSpectralWeights,
+  type WaterPhysics,
+  type WeightGrids,
+} from "./kernels.ts";
 
-/** 更新式を近似する多項式の次数。dt = 1/60 s、dx = 4.7 mm で確認した値 */
+/** 以下のセル数と次数は、この大きさのセルでの値 [m] */
+const REFERENCE_CELL_SIZE = 1.2 / 256;
+/** 更新式を近似する多項式の次数。dt = 1/60 s で確認した値 */
 const POLYNOMIAL_DEGREE = 16;
-/** 縁からこのセル数までは、障害物を考慮した更新だけを使う */
+/** セルが小さいほど波が 1 ステップで多くのセルを進むので、次数をこの指数で増やす */
+const DEGREE_EXPONENT = 1.3;
+/** 縁からこのセル数までの水面は、障害物を考慮した更新だけで進める */
 const BLEND_START_CELLS = 3;
-/** 縁からこのセル数より遠くでは、stepWave の結果だけを使う */
+/** 縁からこのセル数より遠くの水面は、stepWave だけで進める */
 const BLEND_END_CELLS = 14;
 /** 縁の近くで波を弱める範囲 */
 const DAMPED_CELLS = 6;
 /** 水の割合がこれ以下のセルは、障害物として扱う */
 const MIN_WATER_FRACTION = 0.2;
 
-/** 障害物のセルと、その値を決める水のセル */
-interface MirrorCell {
-  cell: number;
-  sources: number[];
-  sourceWeights: number[];
-}
+/** Obstacle.passages の各ビット */
+export const PASSAGE = { water: 1, right: 2, below: 4 };
+/** まわりに障害物がないセルの passages */
+export const OPEN_WATER = PASSAGE.water | PASSAGE.right | PASSAGE.below;
 
 /** 各重みの、チェビシェフ多項式の係数 */
 interface WeightSeries {
@@ -26,10 +32,14 @@ interface WeightSeries {
   t: Float64Array;
 }
 
+type WaterShape = Pick<
+  Obstacle,
+  "isWater" | "openingRight" | "openingBelow" | "inverseFraction"
+>;
+
 export interface Obstacle {
   gridWidth: number;
   gridHeight: number;
-  mirrorCells: MirrorCell[];
   series: WeightSeries;
   /** 障害物とその周りを囲む計算範囲。まわりに 1 セルの余白を含む */
   box: { left: number; top: number; width: number; height: number };
@@ -41,10 +51,14 @@ export interface Obstacle {
   openingBelow: Float64Array;
   /** box の各セルで、隣のセルとの差の和を、セルの中の水の割合で割るための値 */
   inverseFraction: Float64Array;
-  /** box の各セルで、障害物を考慮した更新を使う割合 */
-  blend: Float64Array;
-  /** box の各セルで、1 ステップごとに h と φ に掛ける値 */
-  damping: Float64Array;
+  /** box の各セルの水面のうち、障害物を考慮した更新で進める割合 */
+  nearShare: Float64Array;
+  /** box の各セルで、障害物を考慮した更新の結果に掛ける値 */
+  nearDamping: Float64Array;
+  /** box の各セルで、stepWave の結果に掛ける値。波が届かないセルでは 0 */
+  farDamping: Float64Array;
+  /** 格子の各セルについて、水か、右隣と下隣のセルに水がつながっているかを PASSAGE で表す */
+  passages: Uint8Array;
 }
 
 /**
@@ -68,35 +82,36 @@ export function createObstacle(
     );
   }
 
-  const box = boxAround(distance, gridWidth, gridHeight);
+  const scale = REFERENCE_CELL_SIZE / dx;
+  const blendStart = scale * BLEND_START_CELLS;
+  const blendEnd = scale * BLEND_END_CELLS;
+  const degree = Math.round(POLYNOMIAL_DEGREE * scale ** DEGREE_EXPONENT);
+  const reach = Math.ceil(blendEnd) + degree;
+  const box = boxAround(distance, gridWidth, gridHeight, reach);
   const water = measureWater(distance, gridWidth, gridHeight, box);
-  const blend = new Float64Array(box.width * box.height);
-  const damping = new Float64Array(blend.length);
-  for (let y = 1; y < box.height - 1; y++) {
-    for (let x = 1; x < box.width - 1; x++) {
-      const i = y * box.width + x;
-      const d = distance[(box.top + y) * gridWidth + box.left + x];
-      const closeness = Math.max(0, 1 - Math.max(0, d) / DAMPED_CELLS);
-      blend[i] = smoothFall(d, BLEND_START_CELLS, BLEND_END_CELLS);
-      damping[i] = Math.exp(-edgeDampingRate * closeness * dt);
-    }
-  }
+  const isOpenWater = findOpenWater(water, box);
+  const nearShare = new Float64Array(box.width * box.height);
+  const nearDamping = new Float64Array(nearShare.length);
+  const farDamping = new Float64Array(nearShare.length);
+  forEachBoxCell({ box, gridWidth }, (i, cell) => {
+    const d = distance[cell];
+    const closeness = Math.max(0, 1 - Math.max(0, d) / (scale * DAMPED_CELLS));
+    nearDamping[i] = Math.exp(-edgeDampingRate * closeness * dt);
+    // stepWave の波は障害物を通り抜けるので、障害物に囲まれた水には使わない
+    nearShare[i] = isOpenWater[i] ? smoothFall(d, blendStart, blendEnd) : 1;
+    farDamping[i] = isOpenWater[i] * nearDamping[i];
+  });
 
   return {
     gridWidth,
     gridHeight,
-    mirrorCells: findMirrorCells(
-      distance,
-      gridWidth,
-      gridHeight,
-      box,
-      water.isWater,
-    ),
-    series: weightSeries(physics, dt, dx),
+    series: weightSeries(physics, dt, dx, degree),
     box,
     ...water,
-    blend,
-    damping,
+    nearShare,
+    nearDamping,
+    farDamping,
+    passages: findPassages(water, box, gridWidth, gridHeight),
   };
 }
 
@@ -109,10 +124,7 @@ function measureWater(
   gridWidth: number,
   gridHeight: number,
   { left, top, width, height }: Obstacle["box"],
-): Pick<
-  Obstacle,
-  "isWater" | "openingRight" | "openingBelow" | "inverseFraction"
-> {
+): WaterShape {
   const distanceAt = (x: number, y: number) => {
     const cellX = Math.min(gridWidth - 1, Math.max(0, left + x));
     const cellY = Math.min(gridHeight - 1, Math.max(0, top + y));
@@ -175,6 +187,88 @@ function measureWater(
   return { isWater, openingRight, openingBelow, inverseFraction };
 }
 
+/** box の各セルについて、水がつながっていて box の外から波が届くなら 1 */
+function findOpenWater(
+  { isWater, openingRight, openingBelow }: WaterShape,
+  { width, height }: Obstacle["box"],
+): Uint8Array {
+  const isOpenWater = new Uint8Array(isWater.length);
+  const found: number[] = [];
+  const visit = (i: number) => {
+    if (isOpenWater[i] || isWater[i] === 0) return;
+    isOpenWater[i] = 1;
+    found.push(i);
+  };
+  for (let x = 1; x < width - 1; x++) {
+    visit(width + x);
+    visit((height - 2) * width + x);
+  }
+  for (let y = 1; y < height - 1; y++) {
+    visit(y * width + 1);
+    visit(y * width + width - 2);
+  }
+  for (let i = found.pop(); i !== undefined; i = found.pop()) {
+    if (openingRight[i] > 0) visit(i + 1);
+    if (openingRight[i - 1] > 0) visit(i - 1);
+    if (openingBelow[i] > 0) visit(i + width);
+    if (openingBelow[i - width] > 0) visit(i - width);
+  }
+  return isOpenWater;
+}
+
+function findPassages(
+  { isWater, openingRight, openingBelow }: WaterShape,
+  box: Obstacle["box"],
+  gridWidth: number,
+  gridHeight: number,
+): Uint8Array {
+  const passages = new Uint8Array(gridWidth * gridHeight).fill(OPEN_WATER);
+  forEachBoxCell({ box, gridWidth }, (i, cell) => {
+    const isLastColumn = i % box.width === box.width - 2;
+    const isLastRow = Math.floor(i / box.width) === box.height - 2;
+    passages[cell] =
+      (isWater[i] ? PASSAGE.water : 0) |
+      (isLastColumn || openingRight[i] > 0 ? PASSAGE.right : 0) |
+      (isLastRow || openingBelow[i] > 0 ? PASSAGE.below : 0);
+  });
+  return passages;
+}
+
+/** 2 つのセルの中心を結ぶ線分に沿って、水がつながっているか */
+export function isConnected(
+  { passages, gridWidth, gridHeight }: Obstacle,
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+): boolean {
+  const passagesAt = (x: number, y: number) =>
+    x >= 0 && x < gridWidth && y >= 0 && y < gridHeight
+      ? passages[y * gridWidth + x]
+      : OPEN_WATER;
+  const opensX = (x: number, nextX: number, y: number) =>
+    x === nextX || (passagesAt(Math.min(x, nextX), y) & PASSAGE.right) !== 0;
+  const opensY = (x: number, y: number, nextY: number) =>
+    y === nextY || (passagesAt(x, Math.min(y, nextY)) & PASSAGE.below) !== 0;
+
+  let x = Math.round(fromX);
+  let y = Math.round(fromY);
+  if ((passagesAt(x, y) & PASSAGE.water) === 0) return false;
+  const samples = Math.ceil(4 * Math.hypot(toX - fromX, toY - fromY));
+  for (let n = 1; n <= samples; n++) {
+    const nextX = Math.round(fromX + (n / samples) * (toX - fromX));
+    const nextY = Math.round(fromY + (n / samples) * (toY - fromY));
+    // 斜めに進むときは、縦横どちらの順でもよい
+    const isOpen =
+      (opensX(x, nextX, y) && opensY(nextX, y, nextY)) ||
+      (opensY(x, y, nextY) && opensX(x, nextX, nextY));
+    if (!isOpen) return false;
+    x = nextX;
+    y = nextY;
+  }
+  return true;
+}
+
 /** 両端の値が a, b で、間が直線的に変わるとき、正になる部分の割合 */
 function positiveShare(a: number, b: number): number {
   if (a >= 0 && b >= 0) return 1;
@@ -182,55 +276,63 @@ function positiveShare(a: number, b: number): number {
   return Math.max(a, b) / Math.abs(a - b);
 }
 
-/** 障害物の内側を、縁で折り返した位置の水面の値で埋める。stepWave の前に呼ぶ */
-export function fillObstacle(state: WaveState, obstacle: Obstacle): void {
-  for (const { cell, sources, sourceWeights } of obstacle.mirrorCells) {
-    let h = 0;
-    let phi = 0;
-    for (let n = 0; n < sources.length; n++) {
-      h += sourceWeights[n] * state.h[sources[n]];
-      phi += sourceWeights[n] * state.phi[sources[n]];
-    }
-    state.h[cell] = h;
-    state.phi[cell] = phi;
-  }
-}
-
 /**
- * stepWave の結果 after のうち、障害物の近くを、障害物を通り抜けない更新に置き換える。
- * before は stepWave に渡した状態。
+ * 障害物のある水面を 1 ステップ進めた状態を返す。
+ *
+ * 水面を障害物の近くと遠くの 2 つに分け、近くは障害物を通り抜けない更新で、
+ * 遠くは stepWave で進めて、足し合わせる。
  */
-export function applyObstacle(
-  before: WaveState,
-  after: WaveState,
+export function stepWaveAround(
+  state: WaveState,
+  weights: WeightGrids,
   obstacle: Obstacle,
-): void {
-  const { gridWidth, gridHeight, box, series, isWater, blend, damping } =
-    obstacle;
-  if (after.gridWidth !== gridWidth || after.gridHeight !== gridHeight) {
+): WaveState {
+  const { gridWidth, gridHeight, series, isWater, nearShare } = obstacle;
+  if (state.gridWidth !== gridWidth || state.gridHeight !== gridHeight) {
     throw new Error(
-      `applyObstacle: obstacle is for a ${gridWidth} x ${gridHeight} grid, got ${after.gridWidth} x ${after.gridHeight}`,
+      `stepWaveAround: obstacle is for a ${gridWidth} x ${gridHeight} grid, got ${state.gridWidth} x ${state.gridHeight}`,
     );
   }
+
+  const far = { ...state, h: state.h.slice(), phi: state.phi.slice() };
+  const nearH = new Float64Array(isWater.length);
+  const nearPhi = new Float64Array(isWater.length);
+  forEachBoxCell(obstacle, (i, cell) => {
+    nearH[i] = isWater[i] * nearShare[i] * state.h[cell];
+    nearPhi[i] = isWater[i] * nearShare[i] * state.phi[cell];
+    far.h[cell] *= 1 - nearShare[i];
+    far.phi[cell] *= 1 - nearShare[i];
+  });
 
   const nextH = new Float64Array(isWater.length);
   const nextPhi = new Float64Array(isWater.length);
   const minusT = series.t.map((value) => -value);
-  addPolynomials(before.h, obstacle, series.c, nextH, minusT, nextPhi);
-  addPolynomials(before.phi, obstacle, series.c, nextPhi, series.s, nextH);
+  addPolynomials(nearH, obstacle, series.c, nextH, minusT, nextPhi);
+  addPolynomials(nearPhi, obstacle, series.c, nextPhi, series.s, nextH);
 
+  const next = stepWave(far, weights);
+  const { nearDamping, farDamping } = obstacle;
+  forEachBoxCell(obstacle, (i, cell) => {
+    next.h[cell] = farDamping[i] * next.h[cell] + nearDamping[i] * nextH[i];
+    next.phi[cell] =
+      farDamping[i] * next.phi[cell] + nearDamping[i] * nextPhi[i];
+  });
+  return next;
+}
+
+/** 余白を除く box の各セルについて、box の中と格子の中での番号を渡す */
+function forEachBoxCell(
+  { box, gridWidth }: Pick<Obstacle, "box" | "gridWidth">,
+  visit: (boxIndex: number, cell: number) => void,
+): void {
   for (let y = 1; y < box.height - 1; y++) {
     for (let x = 1; x < box.width - 1; x++) {
-      const i = y * box.width + x;
-      if (isWater[i] === 0) continue;
-      const cell = (box.top + y) * gridWidth + box.left + x;
-      const h = after.h[cell] + blend[i] * (nextH[i] - after.h[cell]);
-      const phi = after.phi[cell] + blend[i] * (nextPhi[i] - after.phi[cell]);
-      after.h[cell] = h * damping[i];
-      after.phi[cell] = phi * damping[i];
+      visit(
+        y * box.width + x,
+        (box.top + y) * gridWidth + box.left + x,
+      );
     }
   }
-  fillObstacle(after, obstacle);
 }
 
 /**
@@ -248,21 +350,14 @@ function addPolynomials(
   b: Float64Array,
   resultB: Float64Array,
 ): void {
-  const { box, isWater, openingRight, openingBelow, inverseFraction } = obstacle;
-  const { gridWidth } = obstacle;
-  const { width, height } = box;
-  let previous = new Float64Array(isWater.length);
-  let current = new Float64Array(isWater.length);
-  let next = new Float64Array(isWater.length);
-
-  for (let y = 1; y < height - 1; y++) {
-    for (let x = 1; x < width - 1; x++) {
-      const i = y * width + x;
-      current[i] =
-        isWater[i] * values[(box.top + y) * gridWidth + box.left + x];
-      resultA[i] += a[0] * current[i];
-      resultB[i] += b[0] * current[i];
-    }
+  const { openingRight, openingBelow, inverseFraction } = obstacle;
+  const { width, height } = obstacle.box;
+  let previous = new Float64Array(values.length);
+  let current = values.slice();
+  let next = new Float64Array(values.length);
+  for (let i = 0; i < values.length; i++) {
+    resultA[i] += a[0] * values[i];
+    resultB[i] += b[0] * values[i];
   }
 
   for (let j = 1; j < a.length; j++) {
@@ -290,19 +385,21 @@ function weightSeries(
   physics: WaterPhysics,
   dt: number,
   dx: number,
+  degree: number,
 ): WeightSeries {
   const samples = 4096;
-  const c = new Float64Array(POLYNOMIAL_DEGREE + 1);
-  const s = new Float64Array(POLYNOMIAL_DEGREE + 1);
-  const t = new Float64Array(POLYNOMIAL_DEGREE + 1);
+  const c = new Float64Array(degree + 1);
+  const s = new Float64Array(degree + 1);
+  const t = new Float64Array(degree + 1);
   for (let sample = 0; sample < samples; sample++) {
     const theta = (Math.PI * (sample + 0.5)) / samples;
-    const weights = spectralWeights(
+    const weights = gridSpectralWeights(
       wavenumberOfLaplacian(4 * (Math.cos(theta) + 1), dx),
       physics,
       dt,
+      dx,
     );
-    for (let j = 0; j <= POLYNOMIAL_DEGREE; j++) {
+    for (let j = 0; j <= degree; j++) {
       const factor = ((j === 0 ? 1 : 2) / samples) * Math.cos(j * theta);
       c[j] += factor * weights.c;
       s[j] += factor * weights.s;
@@ -323,11 +420,12 @@ function smoothFall(value: number, start: number, end: number): number {
   return ratio * ratio * (3 - 2 * ratio);
 }
 
-/** 混ぜる範囲に多項式が届く範囲を足した、障害物のまわりの長方形 */
+/** 近くの波の範囲に、多項式が届く範囲を足した、障害物のまわりの長方形 */
 function boxAround(
   distance: ArrayLike<number>,
   gridWidth: number,
   gridHeight: number,
+  reach: number,
 ): Obstacle["box"] {
   let left = gridWidth;
   let top = gridHeight;
@@ -344,7 +442,6 @@ function boxAround(
   }
   if (right < 0) return { left: 0, top: 0, width: 0, height: 0 };
 
-  const reach = BLEND_END_CELLS + POLYNOMIAL_DEGREE;
   left = Math.max(0, left - reach) - 1;
   top = Math.max(0, top - reach) - 1;
   right = Math.min(gridWidth - 1, right + reach) + 1;
@@ -352,52 +449,3 @@ function boxAround(
   return { left, top, width: right - left + 1, height: bottom - top + 1 };
 }
 
-/** 各障害物のセルについて、縁で折り返した位置を囲む水のセルを求める */
-function findMirrorCells(
-  distance: ArrayLike<number>,
-  gridWidth: number,
-  gridHeight: number,
-  box: Obstacle["box"],
-  isWater: Float64Array,
-): MirrorCell[] {
-  const clampX = (x: number) => Math.min(gridWidth - 1, Math.max(0, x));
-  const clampY = (y: number) => Math.min(gridHeight - 1, Math.max(0, y));
-  const distanceAt = (x: number, y: number) =>
-    distance[clampY(y) * gridWidth + clampX(x)];
-
-  const mirrorCells: MirrorCell[] = [];
-  for (let y = 0; y < gridHeight; y++) {
-    for (let x = 0; x < gridWidth; x++) {
-      const d = distanceAt(x, y);
-      if (d >= 0) continue;
-      if (isWater[(y - box.top) * box.width + x - box.left]) continue;
-
-      const gradientX = distanceAt(x + 1, y) - distanceAt(x - 1, y);
-      const gradientY = distanceAt(x, y + 1) - distanceAt(x, y - 1);
-      const length = Math.hypot(gradientX, gradientY) || 1;
-      const mirrorX = clampX(x - (2 * d * gradientX) / length);
-      const mirrorY = clampY(y - (2 * d * gradientY) / length);
-
-      const sources: number[] = [];
-      const sourceWeights: number[] = [];
-      for (const sourceY of [Math.floor(mirrorY), Math.floor(mirrorY) + 1]) {
-        for (const sourceX of [Math.floor(mirrorX), Math.floor(mirrorX) + 1]) {
-          const weight =
-            (1 - Math.abs(mirrorX - sourceX)) *
-            (1 - Math.abs(mirrorY - sourceY));
-          if (weight === 0 || distanceAt(sourceX, sourceY) < 0) continue;
-          sources.push(sourceY * gridWidth + sourceX);
-          sourceWeights.push(weight);
-        }
-      }
-      // 周りに水のセルがなければ sources は空で、値は 0 になる
-      const total = sourceWeights.reduce((sum, weight) => sum + weight, 0);
-      mirrorCells.push({
-        cell: y * gridWidth + x,
-        sources,
-        sourceWeights: sourceWeights.map((weight) => weight / total),
-      });
-    }
-  }
-  return mirrorCells;
-}

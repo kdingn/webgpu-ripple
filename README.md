@@ -6,6 +6,8 @@ A TypeScript library that simulates water ripples in real time. **[Open the demo
 
 Linear water waves, including surface tension and viscosity, are solved in spectral space with an FFT. Each wavenumber is advanced exactly in time, based on eWave [1]. Near obstacles, a polynomial approximation handles the reflections.
 
+The demo computes and draws the waves on a 512 × 512 grid with WebGPU. Browsers without WebGPU use a 256 × 256 grid on the CPU.
+
 [1] J. Tessendorf, "eWave: Using an Exponential Solver on the iWave Problem," Technical Note, Clemson University, 2014. [link](https://jerrytessendorf.blogspot.com/2015/03/ewave-using-exponential-solver-on-iwave.html)
 
 The derivation is in [docs/ewave.md](docs/ewave.md) (Japanese).

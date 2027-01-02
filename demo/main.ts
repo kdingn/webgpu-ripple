@@ -1,6 +1,7 @@
+import { createCpuScene } from "./cpuScene.ts";
+import { createGpuScene } from "./gpuScene.ts";
 import { GRID_SIZE } from "./grid.ts";
-import { Playback } from "./playback.ts";
-import { Renderer } from "./renderer.ts";
+import type { Scene } from "./scene.ts";
 import { arrangeText, type TextLayout } from "./textLayout.ts";
 import { TextMotion } from "./textMotion.ts";
 
@@ -33,12 +34,10 @@ function layoutForScreen(): TextLayout {
 
 function start(
   canvas: HTMLCanvasElement,
-  gl: WebGL2RenderingContext,
+  scene: Scene,
   textInput: HTMLInputElement,
 ): void {
   let layout = layoutForScreen();
-  const renderer = new Renderer(canvas, gl);
-  const playback = new Playback();
   const textMotion = new TextMotion();
   let needsResize = true;
 
@@ -61,7 +60,7 @@ function start(
   const addIdleDrop = () => {
     const randomOffset = (screenLength: number) =>
       0.8 * (Math.random() - 0.5) * screenLength * cellsPerCssPixel();
-    playback.addDrop({
+    scene.addDrop({
       x: GRID_SIZE / 2 + randomOffset(innerWidth),
       y: GRID_SIZE / 2 + randomOffset(innerHeight),
       depth: CLICK_DEPTH,
@@ -70,7 +69,7 @@ function start(
 
   const updateText = () => {
     textMotion.moveTo(arrangeText(textInput.value, layout).letters);
-    playback.setText(textInput.value, layout);
+    scene.setText(textInput.value, layout);
   };
 
   const resize = () => {
@@ -80,12 +79,12 @@ function start(
       updateText();
     }
     const pixelRatio = Math.min(devicePixelRatio, 2);
-    renderer.resize(
-      Math.round(innerWidth * pixelRatio),
-      Math.round(innerHeight * pixelRatio),
+    scene.resize(
+      Math.max(1, Math.round(innerWidth * pixelRatio)),
+      Math.max(1, Math.round(innerHeight * pixelRatio)),
       cellsPerCssPixel() / pixelRatio,
     );
-    renderer.drawText(textMotion.letters);
+    scene.drawText(textMotion.letters);
   };
   addEventListener("resize", () => {
     needsResize = true;
@@ -105,7 +104,7 @@ function start(
   canvas.addEventListener("pointerdown", (event) => {
     canvas.setPointerCapture(event.pointerId);
     lastDrop = cellAt(event);
-    playback.addDrop({ ...lastDrop, depth: CLICK_DEPTH });
+    scene.addDrop({ ...lastDrop, depth: CLICK_DEPTH });
     postponeIdleDrop();
   });
   canvas.addEventListener("pointermove", (event) => {
@@ -114,14 +113,14 @@ function start(
     const moved = Math.hypot(cell.x - lastDrop.x, cell.y - lastDrop.y);
     if (moved < DRAG_SPACING) return;
     lastDrop = cell;
-    playback.addDrop({ ...cell, depth: DRAG_DEPTH });
+    scene.addDrop({ ...cell, depth: DRAG_DEPTH });
     postponeIdleDrop();
   });
   canvas.addEventListener("lostpointercapture", () => {
     lastDrop = undefined;
   });
 
-  playback.addDrop({
+  scene.addDrop({
     x: 0.3 * GRID_SIZE,
     y: 0.4 * GRID_SIZE,
     depth: CLICK_DEPTH,
@@ -141,8 +140,8 @@ function start(
       postponeIdleDrop();
       addIdleDrop();
     }
-    if (textMotion.advance(elapsed)) renderer.drawText(textMotion.letters);
-    renderer.draw(playback.advance(elapsed));
+    if (textMotion.advance(elapsed)) scene.drawText(textMotion.letters);
+    scene.draw(elapsed);
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
@@ -151,9 +150,9 @@ function start(
 const canvas = document.querySelector("canvas")!;
 const controls = document.querySelector("label")!;
 const textInput = document.querySelector("input")!;
-const gl = canvas.getContext("webgl2");
-if (gl) {
-  start(canvas, gl, textInput);
+const scene = (await createGpuScene(canvas)) ?? createCpuScene(canvas);
+if (scene) {
+  start(canvas, scene, textInput);
 } else {
   canvas.hidden = true;
   controls.textContent = "This browser cannot show the water";

@@ -1,5 +1,8 @@
 import { isPowerOfTwo } from "./fft.ts";
 
+/** 波長が 2 セルの波の減衰率 [1/s]。長い波ほど弱まりにくい */
+const SHORT_WAVE_DAMPING_RATE = 500;
+
 export interface WaterPhysics {
   /** g [m/s²] */
   gravity: number;
@@ -46,6 +49,27 @@ export function spectralWeights(
   };
 }
 
+/**
+ * 大きさ dx のセルで使う C̃, S̃, T̃。
+ *
+ * 波長が数セルの波は格子では正しく表せず、障害物の縁から生まれて細かい縞として残るので、弱める。
+ */
+export function gridSpectralWeights(
+  k: number,
+  physics: WaterPhysics,
+  dt: number,
+  dx: number,
+): SpectralWeights {
+  const { c, s, t } = spectralWeights(k, physics, dt);
+  const damping = shortWaveDamping(k, dt, dx);
+  return { c: damping * c, s: damping * s, t: damping * t };
+}
+
+/** 波数 k の短い波が、計算上の処理で dt の間に弱まる割合 */
+export function shortWaveDamping(k: number, dt: number, dx: number): number {
+  return Math.exp(-SHORT_WAVE_DAMPING_RATE * ((k * dx) / Math.PI) ** 6 * dt);
+}
+
 /** 波数空間における kIndex での波数 */
 export function wavenumberAt(
   kIndex: number,
@@ -78,7 +102,7 @@ export function spectralWeightGrids(
     for (let kxIndex = 0; kxIndex < fftWidth; kxIndex++) {
       const kx = wavenumberAt(kxIndex, fftWidth, dx);
       const k = Math.hypot(kx, ky);
-      const weights = spectralWeights(k, physics, dt);
+      const weights = gridSpectralWeights(k, physics, dt, dx);
       const i = kyIndex * fftWidth + kxIndex;
       c[i] = weights.c;
       s[i] = weights.s;

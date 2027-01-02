@@ -1,6 +1,9 @@
-import { TIME_STEP } from "../src/core/rippleSim.ts";
-import type { Drop, StepRequest, StepResult } from "./simWorker.ts";
+import { OPEN_WATER } from "../src/core/obstacle.ts";
+import { TIME_STEP } from "../src/core/settings.ts";
 import { GRID_SIZE } from "./grid.ts";
+import { LatestWorker } from "./latestWorker.ts";
+import type { Drop } from "./scene.ts";
+import type { StepRequest, StepResult } from "./simWorker.ts";
 import type { TextLayout } from "./textLayout.ts";
 import type { TextRequest } from "./textWorker.ts";
 
@@ -9,9 +12,16 @@ const TARGET_LEAD = 2;
 /** 表示より先に計算しておくステップ数の上限 */
 const MAX_LEAD = 3;
 
-interface Snapshot {
-  time: number;
+/** 障害物のある水面。どちらも GRID_SIZE の格子の各セルの値 */
+export interface WaterSurface {
+  /** [m] */
   heights: Float32Array;
+  /** 水がつながっている向き。Obstacle.passages と同じ形式 */
+  passages: Uint8Array;
+}
+
+interface Snapshot extends WaterSurface {
+  time: number;
 }
 
 /**
@@ -23,18 +33,18 @@ export class Playback {
     type: "module",
   });
   /** 文字の形の計算には時間がかかるので、波の計算を止めないように分ける */
-  readonly #textWorker = new Worker(new URL("./textWorker.ts", import.meta.url), {
-    type: "module",
-  });
+  readonly #textWorker = new LatestWorker<TextRequest, Float64Array>(
+    new Worker(new URL("./textWorker.ts", import.meta.url), { type: "module" }),
+    (distance) => {
+      this.#newDistance = distance;
+    },
+  );
   /** 表示する水面 */
   readonly #heights: Float32Array;
   /** 表示する時刻の直前から、計算済みの最後までの水面 */
   readonly #snapshots: Snapshot[];
   #displayTime = 0;
   #drops: Drop[] = [];
-  /** まだ計算を始めていない、最新の文字 */
-  #waitingText: TextRequest | undefined;
-  #isMeasuringText = false;
   #newDistance: Float64Array | undefined;
   #isStepping = false;
   #isCalm = true;
@@ -42,14 +52,15 @@ export class Playback {
 
   constructor() {
     this.#heights = new Float32Array(GRID_SIZE ** 2);
-    this.#snapshots = [{ time: 0, heights: this.#heights.slice() }];
+    this.#snapshots = [
+      {
+        time: 0,
+        heights: this.#heights.slice(),
+        passages: new Uint8Array(GRID_SIZE ** 2).fill(OPEN_WATER),
+      },
+    ];
     this.#worker.onmessage = ({ data }: MessageEvent<StepResult>) =>
       this.#receive(data);
-    this.#textWorker.onmessage = ({ data }: MessageEvent<Float64Array>) => {
-      this.#isMeasuringText = false;
-      this.#newDistance = data;
-      this.#measureText();
-    };
   }
 
   addDrop(drop: Drop): void {
@@ -57,12 +68,11 @@ export class Playback {
   }
 
   setText(text: string, layout: TextLayout): void {
-    this.#waitingText = { text, layout };
-    this.#measureText();
+    this.#textWorker.post({ text, layout });
   }
 
-  /** 表示を elapsed 秒進め、そのときの水面の高さを返す。返す配列は使い回す */
-  advance(elapsed: number): Float32Array {
+  /** 表示を elapsed 秒進め、そのときの水面を返す。heights の配列は使い回す */
+  advance(elapsed: number): WaterSurface {
     this.#requestStep();
 
     // 計算が追いつく速さで進め、先に計算した分が増減したら少しだけ調整する
@@ -73,7 +83,11 @@ export class Playback {
       this.#latest.time,
       this.#displayTime + elapsed * speed,
     );
-    return this.#interpolate();
+    this.#interpolate();
+    return {
+      heights: this.#heights,
+      passages: this.#snapshots[0].passages,
+    };
   }
 
   get #latest(): Snapshot {
@@ -83,13 +97,6 @@ export class Playback {
   /** 表示より先に計算してあるステップ数 */
   get #lead(): number {
     return (this.#latest.time - this.#displayTime) / TIME_STEP;
-  }
-
-  #measureText(): void {
-    if (this.#waitingText === undefined || this.#isMeasuringText) return;
-    this.#isMeasuringText = true;
-    this.#textWorker.postMessage(this.#waitingText);
-    this.#waitingText = undefined;
   }
 
   #requestStep(): void {
@@ -108,15 +115,20 @@ export class Playback {
     this.#newDistance = undefined;
   }
 
-  #receive({ heights, isCalm, duration }: StepResult): void {
+  #receive({ heights, newPassages, isCalm, duration }: StepResult): void {
     this.#isStepping = false;
     this.#isCalm = isCalm;
     this.#stepDuration += 0.05 * (duration - this.#stepDuration);
-    this.#snapshots.push({ time: this.#latest.time + TIME_STEP, heights });
+    this.#snapshots.push({
+      time: this.#latest.time + TIME_STEP,
+      heights,
+      passages: newPassages ?? this.#latest.passages,
+    });
     this.#requestStep();
   }
 
-  #interpolate(): Float32Array {
+  /** 表示する時刻の水面の高さを #heights に書く */
+  #interpolate(): void {
     while (
       this.#snapshots.length > 1 &&
       this.#snapshots[1].time <= this.#displayTime
@@ -126,7 +138,7 @@ export class Playback {
     const [before, after] = this.#snapshots;
     if (after === undefined) {
       this.#heights.set(before.heights);
-      return this.#heights;
+      return;
     }
     const ratio =
       (this.#displayTime - before.time) / (after.time - before.time);
@@ -134,6 +146,5 @@ export class Playback {
       this.#heights[i] =
         before.heights[i] + ratio * (after.heights[i] - before.heights[i]);
     }
-    return this.#heights;
   }
 }

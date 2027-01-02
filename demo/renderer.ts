@@ -1,5 +1,6 @@
 import { GRID_SIZE } from "./grid.ts";
-import { fillLetter } from "./textLayout.ts";
+import type { WaterSurface } from "./playback.ts";
+import { TextImage } from "./textImage.ts";
 import type { MovingLetter } from "./textMotion.ts";
 import fragmentSource from "./water.frag?raw";
 
@@ -12,14 +13,17 @@ void main() {
 
 const HEIGHTS_UNIT = 0;
 const TEXT_UNIT = 1;
+const PASSAGES_UNIT = 2;
 
 /** 真上から見た水面と、その上の文字を描く */
 export class Renderer {
   readonly #canvas: HTMLCanvasElement;
   readonly #gl: WebGL2RenderingContext;
   readonly #program: WebGLProgram;
-  readonly #textContext: OffscreenCanvasRenderingContext2D;
+  readonly #textImage = new TextImage();
   #cellsPerPixel = 1;
+  /** 最後に描いた passages */
+  #passages: Uint8Array | undefined;
 
   constructor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext) {
     this.#canvas = canvas;
@@ -28,14 +32,14 @@ export class Renderer {
     gl.useProgram(this.#program);
     gl.uniform1i(this.#uniform("heights"), HEIGHTS_UNIT);
     gl.uniform1i(this.#uniform("textImage"), TEXT_UNIT);
+    gl.uniform1i(this.#uniform("passages"), PASSAGES_UNIT);
 
     createTexture(gl, TEXT_UNIT);
     createTexture(gl, HEIGHTS_UNIT);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32F, GRID_SIZE, GRID_SIZE);
+    createTexture(gl, PASSAGES_UNIT);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8UI, GRID_SIZE, GRID_SIZE);
 
-    const textContext = new OffscreenCanvas(1, 1).getContext("2d");
-    if (!textContext) throw new Error("Renderer: 2D canvas is not available");
-    this.#textContext = textContext;
     // 文字の縁の半透明な画素が、不透明な白にならないようにする
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
   }
@@ -45,8 +49,7 @@ export class Renderer {
     const gl = this.#gl;
     this.#canvas.width = width;
     this.#canvas.height = height;
-    this.#textContext.canvas.width = width;
-    this.#textContext.canvas.height = height;
+    this.#textImage.resize(width, height);
     this.#cellsPerPixel = cellsPerPixel;
     gl.viewport(0, 0, width, height);
     gl.uniform2f(this.#uniform("screenSize"), width, height);
@@ -56,12 +59,7 @@ export class Renderer {
   /** 文字は画面の解像度で描き、縁を滑らかに保つ */
   drawText(letters: readonly MovingLetter[]): void {
     const gl = this.#gl;
-    const context = this.#textContext;
-    context.clearRect(0, 0, context.canvas.width, context.canvas.height);
-    for (const letter of letters) {
-      context.globalAlpha = letter.opacity;
-      fillLetter(context, letter, 1 / this.#cellsPerPixel);
-    }
+    this.#textImage.draw(letters, 1 / this.#cellsPerPixel);
     gl.activeTexture(gl.TEXTURE0 + TEXT_UNIT);
     gl.texImage2D(
       gl.TEXTURE_2D,
@@ -69,12 +67,27 @@ export class Renderer {
       gl.R8,
       gl.RED,
       gl.UNSIGNED_BYTE,
-      context.canvas,
+      this.#textImage.canvas,
     );
   }
 
-  draw(heights: Float32Array): void {
+  draw({ heights, passages }: WaterSurface): void {
     const gl = this.#gl;
+    if (passages !== this.#passages) {
+      gl.activeTexture(gl.TEXTURE0 + PASSAGES_UNIT);
+      gl.texSubImage2D(
+        gl.TEXTURE_2D,
+        0,
+        0,
+        0,
+        GRID_SIZE,
+        GRID_SIZE,
+        gl.RED_INTEGER,
+        gl.UNSIGNED_BYTE,
+        passages,
+      );
+      this.#passages = passages;
+    }
     gl.activeTexture(gl.TEXTURE0 + HEIGHTS_UNIT);
     gl.texSubImage2D(
       gl.TEXTURE_2D,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  gridSpectralWeights,
   spectralWeightGrids,
   spectralWeights,
   wavenumberAt,
@@ -49,6 +50,19 @@ describe("spectralWeights", () => {
     expect(viscous.c).toBeCloseTo(inviscid.c * damping, 12);
     expect(viscous.s).toBeCloseTo(inviscid.s * damping, 12);
     expect(viscous.t).toBeCloseTo(inviscid.t * damping, 12);
+  });
+});
+
+describe("gridSpectralWeights", () => {
+  const ratioAt = (cellsPerWave: number) => {
+    const k = (2 * Math.PI) / (cellsPerWave * dx);
+    return gridSpectralWeights(k, water, dt, dx).c / spectralWeights(k, water, dt).c;
+  };
+
+  it("removes waves of a few cells and keeps longer ones", () => {
+    expect(ratioAt(2)).toBeLessThan(1e-3);
+    expect(ratioAt(4)).toBeLessThan(0.9);
+    expect(ratioAt(10)).toBeGreaterThan(0.999);
   });
 });
 

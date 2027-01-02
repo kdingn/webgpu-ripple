@@ -94,6 +94,29 @@ describe("RippleSim", () => {
     expect(sim.heights[64 * gridWidth + 128 - 23]).toBeLessThan(0);
   });
 
+  it("dents the water smoothly around the end of an obstacle", () => {
+    // (128, 64) から上へ伸びる、斜めの薄い壁
+    const wall = Float64Array.from({ length: gridWidth * gridHeight }, (_, i) => {
+      const x = (i % gridWidth) - 128;
+      const y = Math.floor(i / gridWidth) - 64;
+      const along = 0.5 * x - 0.866 * y;
+      const across = 0.866 * x + 0.5 * y;
+      return Math.hypot(Math.min(0, along), across) - 1;
+    });
+    const steepest = (obstacleDistance?: Float64Array) => {
+      const sim = new RippleSim({ gridWidth, gridHeight, obstacleDistance });
+      sim.addDrop(125, 65);
+      const { heights } = sim;
+      // 壁の端より下では、壁の陰でも水がつながっている
+      let steepest = 0;
+      for (let i = 67 * gridWidth; i < 90 * gridWidth; i++) {
+        steepest = Math.max(steepest, Math.abs(heights[i] - heights[i + 1]));
+      }
+      return steepest;
+    };
+    expect(steepest(wall)).toBeLessThan(1.5 * steepest());
+  });
+
   it("keeps waves far away when the obstacle is replaced", () => {
     const sim = new RippleSim({
       gridWidth,

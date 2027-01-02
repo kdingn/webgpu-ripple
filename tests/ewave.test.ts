@@ -5,7 +5,11 @@ import {
   stepWave,
   type WaveState,
 } from "../src/core/ewave.ts";
-import { spectralWeightGrids, type WaterPhysics } from "../src/core/kernels.ts";
+import {
+  shortWaveDamping,
+  spectralWeightGrids,
+  type WaterPhysics,
+} from "../src/core/kernels.ts";
 
 const water: WaterPhysics = {
   gravity: 9.81,
@@ -62,7 +66,9 @@ describe("stepWave", () => {
     const dt = 1 / 60;
     const steps = 20;
     const time = steps * dt;
-    const damping = Math.exp(-2 * water.viscosity * k ** 2 * time);
+    const damping =
+      Math.exp(-2 * water.viscosity * k ** 2 * time) *
+      shortWaveDamping(k, time, dx);
     const expectedH = initial.h.map(
       (value) => value * damping * Math.cos(omega * time),
     );
